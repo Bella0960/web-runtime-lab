@@ -43,8 +43,10 @@ test('invalid input cannot produce a release output',()=>{
 });
 test('PR validation cannot reach the existing release job',()=>{
   assert.match(yaml,/request-contract:\n\s+if: github.event_name == 'pull_request'/);
-  assert.match(yaml,/request:\n\s+needs: preflight\n\s+if: needs\.preflight\.result == 'success' && github.event_name != 'pull_request' && github.ref == 'refs\/heads\/main' && github.actor == github.repository_owner/);
-  const safeJob=yaml.split('  request-contract:')[1].split('\n  request:')[0];
+  assert.match(yaml,/needs: \[preflight, approve\]/);
+  assert.match(yaml,/github.event_name == 'schedule' && needs.approve.result == 'success'/);
+  assert.match(yaml,/github.triggering_actor == github.repository_owner/);
+  const safeJob=yaml.split('  request-contract:')[1].split('\n  preflight:')[0];
   assert.doesNotMatch(safeJob,/secrets\.|run-candidate|path: candidate/);
 });
 
@@ -65,7 +67,10 @@ test('current request preserves restricted checkout and QA-only runner boundarie
   assert.match(yaml,/secrets\.CANDIDATE_READ_TOKEN/);
   assert.match(runner,/args\.push\('--qa-only'\)/);
   assert.doesNotMatch(runner,/args\.push\('--deploy'\)/);
-  assert.doesNotMatch(yaml,/upload-artifact|actions\/cache|working-directory: candidate/);
+  assert.doesNotMatch(yaml,/actions\/cache|working-directory: candidate/);
+  const artifact = yaml.split('uses: actions/upload-artifact@v4')[1].split('      - name:')[0];
+  assert.match(artifact,/path: \$\{\{ runner.temp \}\}\/qa-publication.json/);
+  assert.equal(yaml.match(/uses: actions\/upload-artifact@v4/g).length, 1);
   assert.match(runner,/stdio:\s*\['ignore', descriptor, descriptor\]/);
   assert.match(runner,/unlinkSync\(outputPath\)/);
   assert.match(runner,/Expected candidate validation and safety gates are missing/);
@@ -77,11 +82,22 @@ test('request-file verify is candidate-scoped and does not share the release con
   assert.doesNotMatch(yaml, /^concurrency:/m);
   const preflight = yaml.split('  preflight:')[1].split('\\n  request:')[0];
   const request = yaml.split('  request:')[1];
-  assert.ok(preflight.includes('operation: ${{ steps.request.outputs.operation }}'));
-  assert.ok(preflight.includes('sha: ${{ steps.request.outputs.sha }}'));
-  assert.ok(request.includes('needs: preflight'));
+  assert.ok(preflight.includes('operation: ${{ steps.request.outputs.operation || steps.pull.outputs.operation }}'));
+  assert.ok(preflight.includes('sha: ${{ steps.request.outputs.sha || steps.pull.outputs.sha }}'));
+  assert.ok(request.includes('needs: [preflight, approve]'));
   assert.ok(request.includes("group: ${{ needs.preflight.outputs.operation == 'release' && 'sealed-candidate' || format('reusable-verify-{0}', needs.preflight.outputs.sha) }}"));
   assert.ok(request.includes("if: needs.preflight.outputs.operation == 'verify'"));
   assert.ok(request.includes("if: needs.preflight.outputs.operation == 'release'"));
   assert.ok(request.includes('cancel-in-progress: false'));
+});
+
+test('scheduled publication needs owner environment approval and a fresh release-lock recheck', () => {
+  assert.match(yaml, /name: qa-release/);
+  assert.match(yaml, /vars.QA_AUTO_PULL == 'true'/);
+  assert.match(yaml, /queue: max/);
+  assert.match(yaml, /SOURCE_READ_TOKEN: \$\{\{ secrets.CANDIDATE_READ_TOKEN \}\}/);
+  const approval = yaml.split('  approve:')[1].split('\n  request:')[0];
+  assert.doesNotMatch(approval, /secrets\.|run-candidate/);
+  assert.match(yaml, /run: node scripts\/qa-candidate-pull.mjs recheck/);
+  assert.match(yaml, /operation == 'release' && \(github.event_name != 'schedule' \|\| steps.recheck.outputs.publish == 'true'\)/);
 });

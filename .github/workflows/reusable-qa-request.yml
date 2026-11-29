@@ -1,8 +1,10 @@
 name: Reusable isolated QA request
 on:
+  schedule:
+    - cron: '12,27,42,57 * * * *'
   pull_request:
     branches: [main]
-    paths: ['.github/workflows/reusable-qa-request.yml', 'tests/reusable-qa-request.test.mjs', 'scripts/sealed-failure-summary.mjs', 'scripts/run-candidate.mjs', 'tests/sealed-failure-summary.test.mjs']
+    paths: ['.github/workflows/reusable-qa-request.yml', 'tests/reusable-qa-request.test.mjs', 'scripts/sealed-failure-summary.mjs', 'scripts/run-candidate.mjs', 'tests/sealed-failure-summary.test.mjs', 'scripts/qa-candidate-pull.mjs', 'tests/qa-candidate-pull.test.mjs', 'tests/qa-target-guard.test.mjs']
   workflow_dispatch:
     inputs:
       operation:
@@ -25,6 +27,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   request-contract:
@@ -39,14 +42,20 @@ jobs:
         with:
           node-version: '22'
       - name: Test public request contract without private access
-        run: node --test tests/reusable-qa-request.test.mjs tests/sealed-failure-summary.test.mjs
+        run: node --test tests/reusable-qa-request.test.mjs tests/sealed-failure-summary.test.mjs tests/qa-candidate-pull.test.mjs tests/qa-target-guard.test.mjs
   preflight:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner
+    if: >-
+      github.ref == 'refs/heads/main' && github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'schedule' && github.run_attempt == '1' && vars.QA_AUTO_PULL == 'true'))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      operation: ${{ steps.request.outputs.operation }}
-      sha: ${{ steps.request.outputs.sha }}
+      operation: ${{ steps.request.outputs.operation || steps.pull.outputs.operation }}
+      sha: ${{ steps.request.outputs.sha || steps.pull.outputs.sha }}
+      baseline: ${{ steps.pull.outputs.baseline }}
+      source_run: ${{ steps.pull.outputs.source_run }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -55,6 +64,7 @@ jobs:
         with:
           node-version: '22'
       - name: Validate immutable request
+        if: github.event_name != 'schedule'
         id: request
         env:
           EVENT: ${{ github.event_name }}
@@ -77,12 +87,40 @@ jobs:
           }
           appendFileSync(env.GITHUB_OUTPUT, 'operation=' + request.operation + '\nsha=' + request.candidate + '\n');
           JS
-  request:
+      - name: Pull exact candidate from successful source handoff
+        if: github.event_name == 'schedule'
+        id: pull
+        env:
+          SOURCE_REPOSITORY: ${{ secrets.CANDIDATE_REPOSITORY }}
+          SOURCE_READ_TOKEN: ${{ secrets.CANDIDATE_READ_TOKEN }}
+          QA_HANDOFF_NAMESPACE: ${{ vars.QA_HANDOFF_NAMESPACE }}
+          GH_TOKEN: ${{ github.token }}
+          QA_RECEIPT_URL: ${{ vars.QA_RECEIPT_URL }}
+        run: node scripts/qa-candidate-pull.mjs discover
+  approve:
+    name: Owner approval ${{ needs.preflight.outputs.sha }}
     needs: preflight
-    if: needs.preflight.result == 'success' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner
+    if: github.event_name == 'schedule' && needs.preflight.outputs.operation == 'release'
+    environment:
+      name: qa-release
+      url: ${{ format('https://github.com/{0}/actions/runs/{1}', github.repository, github.run_id) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: echo 'QA-only candidate approved.'
+  request:
+    name: QA request ${{ needs.preflight.outputs.sha }}
+    needs: [preflight, approve]
+    if: >-
+      ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.sha != '' &&
+      github.ref == 'refs/heads/main' && github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      ((github.event_name == 'schedule' && needs.approve.result == 'success') ||
+      github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
     # Only releases share the global serial lock. Read-only verification is scoped to its candidate SHA.
     concurrency:
       group: ${{ needs.preflight.outputs.operation == 'release' && 'sealed-candidate' || format('reusable-verify-{0}', needs.preflight.outputs.sha) }}
+      queue: max
       cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -95,7 +133,21 @@ jobs:
           node-version: '22'
       - name: Public content guard
         run: node scripts/public-content-check.mjs
+      - name: Recheck owner approval and exact candidate under release lock
+        if: github.event_name == 'schedule'
+        id: recheck
+        env:
+          SOURCE_REPOSITORY: ${{ secrets.CANDIDATE_REPOSITORY }}
+          SOURCE_READ_TOKEN: ${{ secrets.CANDIDATE_READ_TOKEN }}
+          QA_HANDOFF_NAMESPACE: ${{ vars.QA_HANDOFF_NAMESPACE }}
+          GH_TOKEN: ${{ github.token }}
+          QA_RECEIPT_URL: ${{ vars.QA_RECEIPT_URL }}
+          BASELINE: ${{ needs.preflight.outputs.baseline }}
+          CANDIDATE: ${{ needs.preflight.outputs.sha }}
+          SOURCE_RUN: ${{ needs.preflight.outputs.source_run }}
+        run: node scripts/qa-candidate-pull.mjs recheck
       - name: Mask restricted checkout metadata
+        if: github.event_name != 'schedule' || steps.recheck.outputs.publish == 'true'
         env:
           SOURCE_REPOSITORY: ${{ secrets.CANDIDATE_REPOSITORY }}
           SOURCE_TOKEN: ${{ secrets.CANDIDATE_READ_TOKEN }}
@@ -106,6 +158,7 @@ jobs:
           echo "::add-mask::$SOURCE_REPOSITORY"
           echo "::add-mask::${SOURCE_REPOSITORY##*/}"
       - name: Restricted private source checkout
+        if: github.event_name != 'schedule' || steps.recheck.outputs.publish == 'true'
         uses: actions/checkout@v4
         with:
           repository: ${{ secrets.CANDIDATE_REPOSITORY }}
@@ -115,8 +168,10 @@ jobs:
           fetch-depth: 64
           persist-credentials: true
       - name: Validate candidate and approved branch without exposing private paths
+        if: github.event_name != 'schedule' || steps.recheck.outputs.publish == 'true'
         env:
           EXPECTED_SHA: ${{ needs.preflight.outputs.sha }}
+          EXPECTED_BASELINE: ${{ needs.preflight.outputs.baseline }}
         run: |
           node --input-type=module <<'JS'
           import {readFileSync} from 'node:fs';
@@ -135,7 +190,9 @@ jobs:
               .map(line => line.split('\t')).filter(([sha,ref]) =>
                 sha === process.env.EXPECTED_SHA && /^refs\/heads\/(integration|qa)\/[a-zA-Z0-9/_-]+$/.test(ref || ''))
               .map(([,ref]) => ref.slice('refs/heads/'.length)).sort();
-            const branch = refs[0];
+            const branch = process.env.EXPECTED_BASELINE
+              ? 'integration/qa-batch-' + process.env.EXPECTED_BASELINE.slice(0, 12)
+              : refs[0];
             if (!branch || !refs.includes(branch)) fail();
             git(['switch','-C',branch,process.env.EXPECTED_SHA]);
           } catch { fail(); }
@@ -147,13 +204,32 @@ jobs:
           QA_ADAPTIVE_RELEASE: '1'
         run: node scripts/run-candidate.mjs verify
       - name: Automatically select scope, validate and publish QA once
-        if: needs.preflight.outputs.operation == 'release'
+        id: publish
+        if: needs.preflight.outputs.operation == 'release' && (github.event_name != 'schedule' || steps.recheck.outputs.publish == 'true')
         env:
           QA_ADAPTIVE_RELEASE: '1'
           CANDIDATE_RELEASE_ACK: qa-only
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CANDIDATE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CANDIDATE_DEPLOY_TOKEN }}
         run: node scripts/run-candidate.mjs release
+      - name: Write public scheduled publication receipt
+        if: github.event_name == 'schedule' && steps.publish.outcome == 'success'
+        env:
+          SOURCE_REPOSITORY: ${{ secrets.CANDIDATE_REPOSITORY }}
+          QA_RECEIPT_URL: ${{ vars.QA_RECEIPT_URL }}
+          BASELINE: ${{ needs.preflight.outputs.baseline }}
+          CANDIDATE: ${{ needs.preflight.outputs.sha }}
+          SOURCE_RUN: ${{ needs.preflight.outputs.source_run }}
+          RECEIPT_PATH: ${{ runner.temp }}/qa-publication.json
+        run: node scripts/qa-candidate-pull.mjs receipt
+      - name: Archive public scheduled publication receipt
+        if: github.event_name == 'schedule' && steps.publish.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa-published-${{ needs.preflight.outputs.baseline }}-${{ needs.preflight.outputs.sha }}-${{ needs.preflight.outputs.source_run }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/qa-publication.json
+          if-no-files-found: error
+          retention-days: 90
       - name: Clear persisted private checkout credentials
         if: always()
         shell: bash
