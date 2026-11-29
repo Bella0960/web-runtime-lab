@@ -26,15 +26,16 @@ test('malformed target config or absent QA identity is refused', () => {
 
 test('workflow does not provide deployment secrets for source checks', () => {
   const workflow = readFileSync(
-    new URL('../.github/workflows/sealed-candidate.yml', import.meta.url), 'utf8');
-  const preflight = workflow.slice(
-    workflow.indexOf('      - name: Verify restricted configuration'),
-    workflow.indexOf('      - name: Checkout isolated candidate')
-  );
-  assert.doesNotMatch(preflight, /CANDIDATE_DEPLOY_TOKEN|CANDIDATE_ACCOUNT_ID|CLOUDFLARE_API_TOKEN/);
+    new URL('../.github/workflows/reusable-qa-request.yml', import.meta.url), 'utf8');
+  const release = '      - name: Automatically select scope, validate and publish QA once';
+  const start = workflow.indexOf('  preflight:');
+  const end = workflow.indexOf(release);
+  assert.ok(start >= 0 && end > start);
+  assert.doesNotMatch(workflow.slice(start, end), /CANDIDATE_DEPLOY_TOKEN|CANDIDATE_ACCOUNT_ID|CLOUDFLARE_API_TOKEN/);
   assert.match(workflow, /github\.actor == github\.repository_owner/);
-  assert.match(workflow, /inputs\.confirmation == 'qa-only'/);
-  assert.match(workflow, /inputs\.operation == 'release' && secrets\.CANDIDATE_DEPLOY_TOKEN/);
+  assert.match(workflow, /request\.confirmation !== 'qa-only'/);
+  assert.match(workflow.slice(end), /if: needs\.preflight\.outputs\.operation == 'release'/);
+  assert.match(workflow.slice(end), /CLOUDFLARE_API_TOKEN: \$\{\{ secrets.CANDIDATE_DEPLOY_TOKEN \}\}/);
 });
 
 test('public deployment code is pinned to a hashed target without literal identity', () => {
