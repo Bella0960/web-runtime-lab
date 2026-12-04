@@ -5,7 +5,7 @@ export function summarizeSealedFailure(releaseSource, sealedLog, { timedOut = fa
   if (timedOut) return 'process-timeout';
   // Verify-only diagnostics still fail the job; report the complete set of
   // required failed gates rather than just the final failing test.
-  if (/^QA_DIAGNOSTIC_FAILED_GATES:[0-9,]{1,80}$/m.test(String(sealedLog))) {
+  if (/^QA_DIAGNOSTIC_FAILED_GATES:[0-9,]{1,160}$/m.test(String(sealedLog))) {
     return 'multiple-required-test-gates';
   }
   const body = String(releaseSource).match(/const TESTS\s*=\s*\[([\s\S]*?)\n\];/)?.[1] || '';

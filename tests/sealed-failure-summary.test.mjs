@@ -149,3 +149,11 @@ test('browser diagnostic emits only fixed categories and approved numeric phases
   assert.equal(summarizeSealedBrowserFailure('SEALED_BROWSER_FAILURE:375:private-value'), null);
   assert.equal(summarizeSealedBrowserFailure('SEALED_BROWSER_FAILURE:375:timeout extra-private-data'), null);
 });
+
+
+test('verify-only diagnostics recognize every one of the 51 required gate numbers', () => {
+  const all = Array.from({length:51}, (_, i) => i + 1).join(',');
+  assert.equal(all.length, 143);
+  assert.equal(summarizeSealedFailure(source, 'QA_DIAGNOSTIC_FAILED_GATES:' + all), 'multiple-required-test-gates');
+  assert.equal(summarizeSealedFailure(source, 'QA_DIAGNOSTIC_FAILED_GATES:' + all + ' private value'), 'unclassified-private-failure');
+});
