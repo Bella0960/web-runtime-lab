@@ -165,7 +165,9 @@ jobs:
           token: ${{ secrets.CANDIDATE_READ_TOKEN }}
           ref: ${{ needs.preflight.outputs.sha }}
           path: candidate
-          fetch-depth: 64
+          # A deployed QA baseline may be hundreds of commits behind the candidate.
+          # Preserve the full ancestry for the mandatory baseline safety check.
+          fetch-depth: 0
           persist-credentials: true
       - name: Validate candidate and approved branch without exposing private paths
         if: github.event_name != 'schedule' || steps.recheck.outputs.publish == 'true'
