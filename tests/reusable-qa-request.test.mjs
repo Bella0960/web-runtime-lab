@@ -101,3 +101,13 @@ test('scheduled publication needs owner environment approval and a fresh release
   assert.match(yaml, /run: node scripts\/qa-candidate-pull.mjs recheck/);
   assert.match(yaml, /operation == 'release' && \(github.event_name != 'schedule' \|\| steps.recheck.outputs.publish == 'true'\)/);
 });
+
+
+test('candidate checkout preserves complete ancestry for the deployed baseline gate', () => {
+  const checkout = yaml.split('      - name: Restricted private source checkout')[1]
+    .split('      - name: Validate candidate and approved branch')[0];
+  assert.match(checkout, /ref: \$\{\{ needs\.preflight\.outputs\.sha \}\}/);
+  assert.match(checkout, /fetch-depth: 0(?:\r?\n)/);
+  assert.equal((checkout.match(/fetch-depth:/g) || []).length, 1);
+  assert.match(checkout, /persist-credentials: true/);
+});
