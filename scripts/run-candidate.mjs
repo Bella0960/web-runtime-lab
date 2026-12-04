@@ -146,11 +146,11 @@ try {
       const receipt = summarizeSealedBrowserFailure(sealedLog);
       if (receipt) console.error('Sanitized browser failure: phase=' + receipt.phase + ' category=' + receipt.code);
     }
-    const gateReport = [...sealedLog.matchAll(/^QA_DIAGNOSTIC_FAILED_GATES:([0-9,]{1,80})$/gm)]
+    const gateReport = [...sealedLog.matchAll(/^QA_DIAGNOSTIC_FAILED_GATES:([0-9,]{1,160})$/gm)]
       .map(match => match[1]).at(-1);
     if (stage === 'multiple-required-test-gates' && gateReport) {
       const gates = [...new Set(gateReport.split(',').map(Number))]
-        .filter(n => Number.isSafeInteger(n) && n >= 1 && n <= 20)
+        .filter(n => Number.isSafeInteger(n) && n >= 1 && n <= 51)
         .sort((a, b) => a - b);
       if (gates.length) console.error('Failed required QA gate numbers: ' + gates.join(','));
     }
