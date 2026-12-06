@@ -1,4 +1,5 @@
 {
-  "operation": "verify",
-  "candidate": "e475234f670218bc0f77c5792e65657e08f61f1d"
+  "operation": "release",
+  "candidate": "e475234f670218bc0f77c5792e65657e08f61f1d",
+  "confirmation": "qa-only"
 }
