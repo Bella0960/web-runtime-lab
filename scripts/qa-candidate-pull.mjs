@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { get as httpsGet } from 'node:https';
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
@@ -67,11 +68,85 @@ async function pages(api, path, key) {
   throw new Error('GitHub listing exceeds the evidence scan limit.');
 }
 
+function safeTransportCodes(error) {
+  const pending = [error];
+  const seen = new Set();
+  const codes = [];
+  while (pending.length && seen.size < 12) {
+    const item = pending.shift();
+    if (!item || typeof item !== 'object' || seen.has(item)) continue;
+    seen.add(item);
+    if (typeof item.code === 'string' && /^[A-Z0-9_]+$/.test(item.code)) codes.push(item.code);
+    if (typeof item.syscall === 'string' && /^[a-z][a-z0-9_]*$/i.test(item.syscall)) codes.push(item.syscall);
+    if (['AbortError', 'TimeoutError'].includes(item.name)) codes.push(item.name.toUpperCase());
+    if (item.cause && typeof item.cause === 'object') pending.push(item.cause);
+    if (Array.isArray(item.errors)) pending.push(...item.errors);
+  }
+  return [...new Set(codes)].join('/') || 'UNKNOWN';
+}
+
+function requestOverHttps(url, { headers, timeoutMs }) {
+  return new Promise((resolve, reject) => {
+    const request = httpsGet(url, {
+      headers,
+      signal: AbortSignal.timeout(timeoutMs)
+    }, response => {
+      const status = response.statusCode ?? 0;
+      if (status < 200 || status >= 300) {
+        response.resume();
+        resolve({ ok: false, status, json: async () => null });
+        return;
+      }
+      const chunks = [];
+      let size = 0;
+      response.on('data', chunk => {
+        size += chunk.length;
+        if (size > 16 * 1024) {
+          request.destroy(Object.assign(new Error('Live QA receipt response exceeded its size limit.'), { code: 'RECEIPT_TOO_LARGE' }));
+          return;
+        }
+        chunks.push(chunk);
+      });
+      response.on('end', () => {
+        if (size <= 16 * 1024) {
+          resolve({
+            ok: true,
+            status,
+            json: async () => JSON.parse(Buffer.concat(chunks).toString('utf8'))
+          });
+        }
+      });
+    });
+    request.setTimeout(timeoutMs, () => {
+      request.destroy(Object.assign(new Error('Live QA receipt request timed out.'), { code: 'ETIMEDOUT' }));
+    });
+    request.on('error', reject);
+  });
+}
+
+export async function requestLiveReceipt(url, fetchImpl = fetch, httpsImpl = requestOverHttps) {
+  const headers = { 'cache-control': 'no-cache' };
+  try {
+    return await fetchImpl(url, {
+      headers,
+      cache: 'no-store',
+      redirect: 'error',
+      signal: AbortSignal.timeout(15000)
+    });
+  } catch (fetchError) {
+    try {
+      return await httpsImpl(url, { headers, timeoutMs: 15000 });
+    } catch (httpsError) {
+      throw new Error('Live QA receipt network request failed (fetch=' +
+        safeTransportCodes(fetchError) + '; HTTPS fallback=' + safeTransportCodes(httpsError) + ').');
+    }
+  }
+}
+
 async function liveSha(url) {
   requireValid(createHash('sha256').update(url ?? '').digest('hex') === originDigest, 'Fixed QA receipt URL is missing or invalid.');
-  const response = await fetch(url, { headers: { 'cache-control': 'no-cache' }, cache: 'no-store',
-    redirect: 'error', signal: AbortSignal.timeout(15000) });
-  requireValid(response.ok, 'Live QA receipt is unavailable.');
+  const response = await requestLiveReceipt(url);
+  requireValid(response.ok, 'Live QA receipt is unavailable (HTTP ' + response.status + ').');
   const receipt = await response.json();
   requireValid(SHA.test(receipt.sourceCommit ?? ''), 'Invalid live QA source receipt.');
   return receipt.sourceCommit;

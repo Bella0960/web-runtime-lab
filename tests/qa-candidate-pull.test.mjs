@@ -3,11 +3,57 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checkEnvironment, priorReleaseState, runCandidatePull, selectSourceRun } from '../scripts/qa-candidate-pull.mjs';
+import { checkEnvironment, priorReleaseState, requestLiveReceipt, runCandidatePull, selectSourceRun } from '../scripts/qa-candidate-pull.mjs';
 
 const owner = 'repository-owner';
 const namespace = 'source-project';
 const candidate = 'a'.repeat(40);
+
+const receiptUrl = 'https://preview.mao520.com/qa-build-receipt.json';
+
+test('live receipt uses native HTTPS when Node fetch rejects the public endpoint', async () => {
+  let fallbackCalls = 0;
+  const response = await requestLiveReceipt(receiptUrl, async () => {
+    throw Object.assign(new TypeError('fetch failed'), {
+      cause: Object.assign(new Error('private resolver detail'), { code: 'EAI_AGAIN', syscall: 'getaddrinfo' })
+    });
+  }, async (url, options) => {
+    fallbackCalls++;
+    assert.equal(url, receiptUrl);
+    assert.equal(options.timeoutMs, 15000);
+    assert.equal(options.headers['cache-control'], 'no-cache');
+    return { ok: true, status: 200, json: async () => ({ sourceCommit: candidate }) };
+  });
+  assert.equal(fallbackCalls, 1);
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).sourceCommit, candidate);
+});
+
+test('dual receipt transport failure exposes safe network codes, not raw error details', async () => {
+  const fetchError = Object.assign(new TypeError('fetch failed'), {
+    cause: Object.assign(new Error('private resolver detail'), { code: 'EAI_AGAIN', syscall: 'getaddrinfo' })
+  });
+  const httpsError = Object.assign(new Error('private socket detail'), { code: 'ETIMEDOUT', syscall: 'connect' });
+  await assert.rejects(
+    requestLiveReceipt(receiptUrl, async () => { throw fetchError; }, async () => { throw httpsError; }),
+    error => {
+      assert.match(error.message, /EAI_AGAIN/);
+      assert.match(error.message, /ETIMEDOUT/);
+      assert.doesNotMatch(error.message, /private resolver detail|private socket detail/);
+      return true;
+    }
+  );
+});
+
+test('an HTTP error response does not trigger a transport fallback', async () => {
+  let fallbackCalls = 0;
+  const response = await requestLiveReceipt(receiptUrl, async () => ({ ok: false, status: 503 }), async () => {
+    fallbackCalls++;
+    throw new Error('must not be called');
+  });
+  assert.equal(response.status, 503);
+  assert.equal(fallbackCalls, 0);
+});
 
 test('exact successful owner handoff is required', () => {
   const run = { id: 101, artifact: { name: namespace + '-qa-release-request-' + candidate,
