@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checkEnvironment, priorReleaseState, requestLiveReceipt, runCandidatePull, selectSourceRun } from '../scripts/qa-candidate-pull.mjs';
+import { checkEnvironment, createApiClient, priorReleaseState, requestLiveReceipt, runCandidatePull, selectSourceRun } from '../scripts/qa-candidate-pull.mjs';
 
 const owner = 'repository-owner';
 const namespace = 'source-project';
@@ -52,6 +52,59 @@ test('an HTTP error response does not trigger a transport fallback', async () =>
     throw new Error('must not be called');
   });
   assert.equal(response.status, 503);
+  assert.equal(fallbackCalls, 0);
+});
+
+test('GitHub API uses native HTTPS when Node fetch rejects the request', async () => {
+  let fallbackCalls = 0;
+  const api = createApiClient('source-token', async (url, options) => {
+    assert.equal(url, 'https://api.github.com/repos/repository-owner/source/actions/runs');
+    assert.equal(options.headers.accept, 'application/vnd.github+json');
+    assert.equal(options.headers.authorization, 'Bearer source-token');
+    assert.equal(options.redirect, 'error');
+    throw Object.assign(new TypeError('fetch failed'), {
+      cause: Object.assign(new Error('private resolver detail'), { code: 'EAI_AGAIN', syscall: 'getaddrinfo' })
+    });
+  }, async (url, options) => {
+    fallbackCalls++;
+    assert.equal(url, 'https://api.github.com/repos/repository-owner/source/actions/runs');
+    assert.equal(options.timeoutMs, 15000);
+    assert.equal(options.maxBytes, 2 * 1024 * 1024);
+    assert.equal(options.headers.authorization, 'Bearer source-token');
+    return { ok: true, status: 200, json: async () => ({ total_count: 0, workflow_runs: [] }) };
+  });
+  const result = await api('/repos/repository-owner/source/actions/runs');
+  assert.equal(fallbackCalls, 1);
+  assert.deepEqual(result, { total_count: 0, workflow_runs: [] });
+});
+
+test('GitHub API dual transport failure exposes safe network codes', async () => {
+  const api = createApiClient('source-token', async () => {
+    throw Object.assign(new TypeError('fetch failed'), {
+      cause: Object.assign(new Error('private resolver detail'), { code: 'EAI_AGAIN', syscall: 'getaddrinfo' })
+    });
+  }, async () => {
+    throw Object.assign(new Error('private socket detail'), { code: 'ETIMEDOUT', syscall: 'connect' });
+  });
+  await assert.rejects(
+    api('/repos/repository-owner/source/actions/runs'),
+    error => {
+      assert.match(error.message, /GitHub API network request failed/);
+      assert.match(error.message, /EAI_AGAIN/);
+      assert.match(error.message, /ETIMEDOUT/);
+      assert.doesNotMatch(error.message, /private resolver detail|private socket detail/);
+      return true;
+    }
+  );
+});
+
+test('GitHub API 404 remains a normal missing result without transport fallback', async () => {
+  let fallbackCalls = 0;
+  const api = createApiClient('source-token', async () => ({ ok: false, status: 404 }), async () => {
+    fallbackCalls++;
+    throw new Error('must not be called');
+  });
+  assert.equal(await api('/repos/repository-owner/source/git/ref/heads/missing', { missing: true }), null);
   assert.equal(fallbackCalls, 0);
 });
 
