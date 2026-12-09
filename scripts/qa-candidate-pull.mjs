@@ -43,11 +43,18 @@ export function priorReleaseState(jobs, candidate) {
 }
 
 function client(token) {
+  return createApiClient(token);
+}
+
+export function createApiClient(token, fetchImpl = fetch, httpsImpl = requestOverHttps) {
   return async (path, { missing = false } = {}) => {
-    const response = await fetch('https://api.github.com' + path, {
+    const response = await requestWithFallback('https://api.github.com' + path, {
       headers: { accept: 'application/vnd.github+json', ...(token ? { authorization: 'Bearer ' + token } : {}) },
-      redirect: 'error', signal: AbortSignal.timeout(15000)
-    });
+      timeoutMs: 15000,
+      maxBytes: 2 * 1024 * 1024,
+      fetchOptions: { redirect: 'error' },
+      label: 'GitHub API'
+    }, fetchImpl, httpsImpl);
     if (missing && response.status === 404) return null;
     requireValid(response.ok, 'Required GitHub evidence unavailable (HTTP ' + response.status + ').');
     return response.json();
@@ -85,7 +92,7 @@ function safeTransportCodes(error) {
   return [...new Set(codes)].join('/') || 'UNKNOWN';
 }
 
-function requestOverHttps(url, { headers, timeoutMs }) {
+function requestOverHttps(url, { headers, timeoutMs, maxBytes = 16 * 1024 }) {
   return new Promise((resolve, reject) => {
     const request = httpsGet(url, {
       headers,
@@ -101,14 +108,14 @@ function requestOverHttps(url, { headers, timeoutMs }) {
       let size = 0;
       response.on('data', chunk => {
         size += chunk.length;
-        if (size > 16 * 1024) {
-          request.destroy(Object.assign(new Error('Live QA receipt response exceeded its size limit.'), { code: 'RECEIPT_TOO_LARGE' }));
+        if (size > maxBytes) {
+          request.destroy(Object.assign(new Error('HTTPS response exceeded its size limit.'), { code: 'RESPONSE_TOO_LARGE' }));
           return;
         }
         chunks.push(chunk);
       });
       response.on('end', () => {
-        if (size <= 16 * 1024) {
+        if (size <= maxBytes) {
           resolve({
             ok: true,
             status,
@@ -116,31 +123,41 @@ function requestOverHttps(url, { headers, timeoutMs }) {
           });
         }
       });
+      response.on('aborted', () => reject(Object.assign(new Error('HTTPS response was aborted.'), { code: 'ECONNRESET' })));
+      response.on('error', reject);
     });
     request.setTimeout(timeoutMs, () => {
-      request.destroy(Object.assign(new Error('Live QA receipt request timed out.'), { code: 'ETIMEDOUT' }));
+      request.destroy(Object.assign(new Error('HTTPS request timed out.'), { code: 'ETIMEDOUT' }));
     });
     request.on('error', reject);
   });
 }
 
-export async function requestLiveReceipt(url, fetchImpl = fetch, httpsImpl = requestOverHttps) {
-  const headers = { 'cache-control': 'no-cache' };
+async function requestWithFallback(url, { headers, timeoutMs, maxBytes, fetchOptions, label }, fetchImpl, httpsImpl) {
   try {
     return await fetchImpl(url, {
+      ...fetchOptions,
       headers,
-      cache: 'no-store',
-      redirect: 'error',
-      signal: AbortSignal.timeout(15000)
+      signal: AbortSignal.timeout(timeoutMs)
     });
   } catch (fetchError) {
     try {
-      return await httpsImpl(url, { headers, timeoutMs: 15000 });
+      return await httpsImpl(url, { headers, timeoutMs, maxBytes });
     } catch (httpsError) {
-      throw new Error('Live QA receipt network request failed (fetch=' +
+      throw new Error(label + ' network request failed (fetch=' +
         safeTransportCodes(fetchError) + '; HTTPS fallback=' + safeTransportCodes(httpsError) + ').');
     }
   }
+}
+
+export async function requestLiveReceipt(url, fetchImpl = fetch, httpsImpl = requestOverHttps) {
+  return requestWithFallback(url, {
+    headers: { 'cache-control': 'no-cache' },
+    timeoutMs: 15000,
+    maxBytes: 16 * 1024,
+    fetchOptions: { cache: 'no-store', redirect: 'error' },
+    label: 'Live QA receipt'
+  }, fetchImpl, httpsImpl);
 }
 
 async function liveSha(url) {
