@@ -9,7 +9,7 @@ const owner = 'repository-owner';
 const namespace = 'source-project';
 const candidate = 'a'.repeat(40);
 
-const receiptUrl = 'https://preview.mao520.com/qa-build-receipt.json';
+const receiptUrl = 'https://preview.example.test/qa-build-receipt.json';
 
 test('live receipt uses native HTTPS when Node fetch rejects the public endpoint', async () => {
   let fallbackCalls = 0;
