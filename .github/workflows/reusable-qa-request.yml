@@ -150,10 +150,12 @@ jobs:
         if: github.event_name != 'schedule' || steps.recheck.outputs.publish == 'true'
         env:
           CANDIDATE_SHA: ${{ needs.preflight.outputs.sha }}
+          SOURCE_REPOSITORY: ${{ secrets.CANDIDATE_REPOSITORY }}
         shell: bash
         run: |
           set -euo pipefail
-          git clone --no-checkout https://github.com/Bella0960/q7v2k9n4x6r8.git candidate
+          test -n "$SOURCE_REPOSITORY"
+          git clone --no-checkout "https://github.com/$SOURCE_REPOSITORY.git" candidate
           git -C candidate fetch --no-tags origin "$CANDIDATE_SHA"
           git -C candidate checkout --detach FETCH_HEAD
       - name: Validate candidate and approved branch without exposing private paths
