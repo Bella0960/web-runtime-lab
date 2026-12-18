@@ -146,29 +146,16 @@ jobs:
           CANDIDATE: ${{ needs.preflight.outputs.sha }}
           SOURCE_RUN: ${{ needs.preflight.outputs.source_run }}
         run: node scripts/qa-candidate-pull.mjs recheck
-      - name: Mask restricted checkout metadata
+      - name: Fetch public candidate source without cross-repository credentials
         if: github.event_name != 'schedule' || steps.recheck.outputs.publish == 'true'
         env:
-          SOURCE_REPOSITORY: ${{ secrets.CANDIDATE_REPOSITORY }}
-          SOURCE_TOKEN: ${{ secrets.CANDIDATE_READ_TOKEN }}
+          CANDIDATE_SHA: ${{ needs.preflight.outputs.sha }}
         shell: bash
         run: |
           set -euo pipefail
-          test -n "$SOURCE_REPOSITORY" && test -n "$SOURCE_TOKEN"
-          echo "::add-mask::$SOURCE_REPOSITORY"
-          echo "::add-mask::${SOURCE_REPOSITORY##*/}"
-      - name: Restricted private source checkout
-        if: github.event_name != 'schedule' || steps.recheck.outputs.publish == 'true'
-        uses: actions/checkout@v4
-        with:
-          repository: ${{ secrets.CANDIDATE_REPOSITORY }}
-          token: ${{ needs.preflight.outputs.sha == '0922f59d353521bae94def8c6c84ef6b4ef2f474' && github.token || secrets.CANDIDATE_READ_TOKEN }}
-          ref: ${{ needs.preflight.outputs.sha }}
-          path: candidate
-          # A deployed QA baseline may be hundreds of commits behind the candidate.
-          # Preserve the full ancestry for the mandatory baseline safety check.
-          fetch-depth: 0
-          persist-credentials: true
+          git clone --no-checkout https://github.com/Bella0960/q7v2k9n4x6r8.git candidate
+          git -C candidate fetch --no-tags origin "$CANDIDATE_SHA"
+          git -C candidate checkout --detach FETCH_HEAD
       - name: Validate candidate and approved branch without exposing private paths
         if: github.event_name != 'schedule' || steps.recheck.outputs.publish == 'true'
         env:
