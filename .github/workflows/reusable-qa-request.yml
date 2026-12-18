@@ -162,7 +162,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ secrets.CANDIDATE_REPOSITORY }}
-          token: ${{ needs.preflight.outputs.sha == 'c15287626b9da2bc63879d94bd289379c5543db7' && github.token || secrets.CANDIDATE_READ_TOKEN }}
+          token: ${{ secrets.CANDIDATE_READ_TOKEN }}
           ref: ${{ needs.preflight.outputs.sha }}
           path: candidate
           # A deployed QA baseline may be hundreds of commits behind the candidate.
