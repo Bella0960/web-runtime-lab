@@ -16,7 +16,7 @@ jobs:
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       github.run_attempt == 1 &&
-      contains(github.event.head_commit.added, '.github/workflows/one-time-identity-maintenance.yml')
+      github.event.before == 'e1c0f40a806ce352860f773e7fb8cb664208a283'
     runs-on: ubuntu-24.04
     timeout-minutes: 70
     env:
@@ -41,7 +41,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git diff-tree --no-commit-id --name-status --no-renames -r HEAD)" = "$(printf 'A\t%s' '.github/workflows/one-time-identity-maintenance.yml')"
+          test "$(git rev-parse HEAD^)" = 'e1c0f40a806ce352860f773e7fb8cb664208a283'
+          test "$(git diff-tree --no-commit-id --name-status --no-renames -r HEAD)" = "$(printf 'M\t%s' '.github/workflows/one-time-identity-maintenance.yml')"
           node scripts/public-content-check.mjs
           node -e 'const request=JSON.parse(require("node:fs").readFileSync(".github/qa-release-request.json","utf8"));if(request.operation!=="verify"||request.candidate!==process.env.REVIEWED_SHA)process.exit(1);'
       - name: Wait for the immutable verification run
