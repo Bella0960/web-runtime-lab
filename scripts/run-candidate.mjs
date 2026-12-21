@@ -3,6 +3,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, readSync, statSync, openSync, closeSync, unlinkSync, realpathSync } from 'node:fs';
 import { summarizeSealedFailure, summarizeSealedNodeFailures, summarizeSealedBrowserFailure } from './sealed-failure-summary.mjs';
 import { assertApprovedQaTarget } from './qa-target-guard.mjs';
+import { createSealedQaTiming } from './sealed-qa-timing.mjs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
@@ -76,6 +77,8 @@ const outputPath = join(process.env.RUNNER_TEMP || tmpdir(), 'sealed-' + randomU
 let descriptor;
 try {
   descriptor = openSync(outputPath, 'w', 0o600);
+  const timing = createSealedQaTiming();
+  const timingStart = performance.now();
   // Keep private logs on disk while exposing only a fixed, sanitized stage.
   // No test titles, file names, private source, or subprocess output leave CI.
   const result = await new Promise(resolveResult => {
@@ -89,6 +92,7 @@ try {
       ['regression', /Validating original [A-Z]+ QA candidate/],
       ['post-test-guard', /Node, Vite and Chromium tests passed\./],
       ['upload', /QA-only release: identity core will remain untouched\./],
+      ['readback', /^QA_POSTUPLOAD_STATE:readback-started\s*$/m],
       ['origin-check', /Post-deployment QA HTTP readiness verified/]
     ];
     let offset = 0, stage = -1, carry = '', timedOut = false;
@@ -101,11 +105,13 @@ try {
           const count = readSync(reader, data, 0, data.length, offset);
           if (!count) break;
           offset += count;
+          timing.push(data.subarray(0, count).toString('utf8'));
           const input = carry + data.subarray(0, count).toString('utf8');
           for (let i = stage + 1; i < stages.length; i++) {
             if (stages[i][1].test(input)) {
               stage = i;
               console.log('SEALED_QA_STAGE:' + stages[i][0]);
+              timing.stage(stages[i][0], performance.now() - timingStart);
             }
           }
           carry = input.slice(-256);
@@ -122,6 +128,7 @@ try {
       clearTimeout(timeout);
       progress();
       closeSync(reader);
+      for (const line of timing.finish(performance.now() - timingStart)) console.log(line);
       resolveResult(timedOut ? { ...result, error: { code: 'ETIMEDOUT' } } : result);
     };
     child.once('error', error => finish({ error, status: null }));

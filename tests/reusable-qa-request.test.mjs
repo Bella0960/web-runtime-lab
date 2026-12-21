@@ -104,6 +104,20 @@ test('scheduled publication needs owner environment approval and a fresh release
 
 
 test('candidate checkout preserves complete ancestry for the deployed baseline gate', () => {
+  // The existing public-source handoff replaced the historical authenticated
+  // checkout. Assert the same ancestry and SHA proof for both paths.
+  const publicCheckout = yaml.split('      - name: Fetch public candidate source without cross-repository credentials')[1];
+  if (publicCheckout) {
+    const [checkoutStep, validationTail] = publicCheckout.split('      - name: Validate candidate and approved branch');
+    assert.match(checkoutStep, /CANDIDATE_SHA: \$\{\{ needs\.preflight\.outputs\.sha \}\}/);
+    assert.match(checkoutStep, /git clone --no-checkout "https:\/\/github\.com\/\$SOURCE_REPOSITORY\.git" candidate/);
+    assert.match(checkoutStep, /git -C candidate fetch --no-tags origin "\$CANDIDATE_SHA"/);
+    assert.match(checkoutStep, /git -C candidate checkout --detach FETCH_HEAD/);
+    assert.doesNotMatch(checkoutStep, /--depth\b|--shallow\b|--filter\b|persist-credentials|AUTHORIZATION|TOKEN/);
+    assert.match(validationTail, /git\(\['rev-parse','HEAD'\]\) !== process\.env\.EXPECTED_SHA/);
+    assert.match(validationTail, /if \(!branch \|\| !refs\.includes\(branch\)\) fail\(\)/);
+    return;
+  }
   const checkout = yaml.split('      - name: Restricted private source checkout')[1]
     .split('      - name: Validate candidate and approved branch')[0];
   assert.match(checkout, /ref: \$\{\{ needs\.preflight\.outputs\.sha \}\}/);

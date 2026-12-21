@@ -157,3 +157,49 @@ test('verify-only diagnostics recognize every one of the 51 required gate number
   assert.equal(summarizeSealedFailure(source, 'QA_DIAGNOSTIC_FAILED_GATES:' + all), 'multiple-required-test-gates');
   assert.equal(summarizeSealedFailure(source, 'QA_DIAGNOSTIC_FAILED_GATES:' + all + ' private value'), 'unclassified-private-failure');
 });
+
+test('sealed numeric timing survives chunk boundaries and never returns arbitrary text', async () => {
+  const { createSealedQaTiming } = await import('../scripts/sealed-qa-timing.mjs');
+  const metrics = createSealedQaTiming();
+  metrics.stage('preflight', 120);
+  metrics.stage('regression', 620);
+  metrics.push('QA_GATE_TIM');
+  metrics.push('ING:17:1500\nQA_GATE_TIMING:17:8\n');
+  metrics.push('irrelevant confidential line '.repeat(8));
+  metrics.push('QA_GATE_TIMING:42:555\nQA_GATE_TIMING:129:8\n');
+  metrics.push('QA_GATE_TIMING:3:9\nQA_GATE_TIMING:5:900');
+  metrics.stage('untrusted stage text', 930);
+  metrics.stage('readback', 1820);
+  assert.deepEqual(metrics.finish(2120), [
+    'SEALED_QA_PHASE_MS:preflight:500', 'SEALED_QA_PHASE_MS:regression:1200',
+    'SEALED_QA_PHASE_MS:readback:300',
+    'SEALED_QA_SLOW_GATE_MS:17:1500', 'SEALED_QA_SLOW_GATE_MS:5:900',
+    'SEALED_QA_SLOW_GATE_MS:3:9'
+  ]);
+});
+
+test('adding timing does not alter the sealed CI boundary or change release exit handling', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile(new URL('../scripts/run-candidate.mjs', import.meta.url), 'utf8');
+  assert.match(source, /const timing = createSealedQaTiming\(\)/);
+  assert.match(source, /timing\.push\(data\.subarray\(0, count\)\.toString\('utf8'\)\)/);
+  assert.match(source, /if \(result\.error \|\| result\.status !== 0\)/);
+  assert.doesNotMatch(source, /console\.log\((?:input|sealedLog|bytes)\)/);
+});
+
+test('sealed delivery reporting distinguishes upload from verified release', async () => {
+  const { createSealedQaTiming } = await import('../scripts/sealed-qa-timing.mjs');
+  const partial = createSealedQaTiming();
+  partial.push('QA_POSTUPLOAD_STATE:verified\n');
+  partial.push('QA_POSTUPLOAD_STATE:upload-started\nQA_POSTUPLOAD_STATE:upload-command-returned\n');
+  partial.push('QA_POSTUPLOAD_READBACK:bad private URL here\nQA_POSTUPLOAD_READBACK:stale-prior-source\n');
+  assert.deepEqual(partial.finish(500), [
+    'SEALED_QA_DELIVERY_STATE:upload-command-returned',
+    'SEALED_QA_READBACK_REASON:stale-prior-source'
+  ]);
+  const ready = createSealedQaTiming();
+  ready.push('QA_POSTUPLOAD_STATE:upload-started\nQA_POSTUPLOAD_STATE:upload-command-returned\n');
+  ready.push('QA_POSTUPLOAD_STATE:readback-started\nQA_POSTUPLOAD_READBACK:temporarily-unavailable\n');
+  ready.push('QA_POSTUPLOAD_STATE:verified\nQA_POSTUPLOAD_STATE:readback-started\n');
+  assert.deepEqual(ready.finish(500), ['SEALED_QA_DELIVERY_STATE:verified']);
+});
