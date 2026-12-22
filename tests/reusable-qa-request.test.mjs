@@ -71,7 +71,7 @@ test('current request preserves restricted checkout and QA-only runner boundarie
   const artifact = yaml.split('uses: actions/upload-artifact@v4')[1].split('      - name:')[0];
   assert.match(artifact,/path: \$\{\{ runner.temp \}\}\/qa-publication.json/);
   assert.equal(yaml.match(/uses: actions\/upload-artifact@v4/g).length, 1);
-  assert.match(runner,/stdio:\s*\['ignore', descriptor, descriptor\]/);
+  assert.match(runner,/stdio:\s*\['ignore', descriptor, descriptor, 'pipe'\]/);
   assert.match(runner,/unlinkSync\(outputPath\)/);
   assert.match(runner,/Expected candidate validation and safety gates are missing/);
   assert.doesNotMatch(runner,/console\.(log|error)\(.*(releaseSource|result\.stderr|readFileSync\(outputPath)/);
@@ -104,10 +104,14 @@ test('scheduled publication needs owner environment approval and a fresh release
 
 
 test('candidate checkout preserves complete ancestry for the deployed baseline gate', () => {
-  const checkout = yaml.split('      - name: Restricted private source checkout')[1]
+  // The current owner-approved public source path uses a full clone rather
+  // than the retired checkout action. Keep the immutable SHA/ancestry guard.
+  const checkout = yaml.split('      - name: Fetch public candidate source without cross-repository credentials')[1]
     .split('      - name: Validate candidate and approved branch')[0];
-  assert.match(checkout, /ref: \$\{\{ needs\.preflight\.outputs\.sha \}\}/);
-  assert.match(checkout, /fetch-depth: 0(?:\r?\n)/);
-  assert.equal((checkout.match(/fetch-depth:/g) || []).length, 1);
-  assert.match(checkout, /persist-credentials: true/);
+  assert.match(checkout, /CANDIDATE_SHA: \$\{\{ needs\.preflight\.outputs\.sha \}\}/);
+  assert.match(checkout, /git clone --no-checkout "https:\/\/github\.com\/\$SOURCE_REPOSITORY\.git" candidate/);
+  assert.match(checkout, /git -C candidate fetch --no-tags origin "\$CANDIDATE_SHA"/);
+  assert.match(checkout, /git -C candidate checkout --detach FETCH_HEAD/);
+  assert.doesNotMatch(checkout, /--depth|--shallow|--single-branch|SOURCE_READ_TOKEN|CANDIDATE_READ_TOKEN|persist-credentials: true/);
+  assert.match(yaml,/git\(\['rev-parse','HEAD'\]\) !== process\.env\.EXPECTED_SHA/);
 });

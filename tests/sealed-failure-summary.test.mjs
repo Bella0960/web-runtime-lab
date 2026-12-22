@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { summarizeSealedFailure, summarizeSealedNodeFailures, summarizeSealedBrowserFailure } from '../scripts/sealed-failure-summary.mjs';
+import { summarizeSealedFailure, summarizeSealedNodeFailures, summarizeSealedBrowserFailure, createSealedGateProgress } from '../scripts/sealed-failure-summary.mjs';
+import { spawn } from 'node:child_process';
 
 const source = `const TESTS = [
   ['npm', ['ci', '--no-audit']],
@@ -156,4 +157,50 @@ test('verify-only diagnostics recognize every one of the 51 required gate number
   assert.equal(all.length, 143);
   assert.equal(summarizeSealedFailure(source, 'QA_DIAGNOSTIC_FAILED_GATES:' + all), 'multiple-required-test-gates');
   assert.equal(summarizeSealedFailure(source, 'QA_DIAGNOSTIC_FAILED_GATES:' + all + ' private value'), 'unclassified-private-failure');
+});
+
+
+test('numeric progress is split-safe, rejects malformed or injected lines and stops after a failing release gate',()=>{
+ const parse=createSealedGateProgress();
+ assert.deepEqual(parse('QA_GATE_PROG'),[]);
+ assert.deepEqual(parse('RESS:1:51:start:0\n'),[{number:1,total:51,status:'start',elapsedMs:0}]);
+ assert.deepEqual(parse('QA_GATE_PROGRESS:2:51:start:0\nQA_GATE_PROGRESS:1:50:pass:2\nQA_GATE_PROGRESS:1:51:pass:5500000\nhttps://private.invalid/QA_GATE_PROGRESS:1:51:pass:2\n'),[]);
+ assert.deepEqual(parse('X'.repeat(98)),[]);assert.deepEqual(parse('QA_GATE_PROGRESS:1:51:pass:1\n'),[]);
+ assert.deepEqual(parse('QA_GATE_PROGRESS:1:51:pa'),[]);
+ assert.deepEqual(parse('ss:123\r\nQA_GATE_PROGRESS:2:51:start:0\nQA_GATE_PROGRESS:2:51:fail:31\nQA_GATE_PROGRESS:3:51:start:0\n'),[{number:1,total:51,status:'pass',elapsedMs:123},{number:2,total:51,status:'start',elapsedMs:0},{number:2,total:51,status:'fail',elapsedMs:31}]);
+ assert.deepEqual(parse('QA_GATE_PROGRESS:3:51:start:0\n'),[]);
+});
+test('all 51 gates yield 102 fixed-field events; old candidate and verify mode are compatible',()=>{
+ const parse=createSealedGateProgress(), lines=Array.from({length:51},(_,i)=>`QA_GATE_PROGRESS:${i+1}:51:start:0\nQA_GATE_PROGRESS:${i+1}:51:pass:${i+4}\n`).join('');
+ const got=parse(lines);assert.equal(got.length,102);assert.deepEqual(got.at(-1),{number:51,total:51,status:'pass',elapsedMs:54});
+ assert.deepEqual(createSealedGateProgress()('legacy candidate has no telemetry\n'),[]);
+ const verify=createSealedGateProgress({stopOnFail:false});assert.equal(verify('QA_GATE_PROGRESS:1:2:start:0\nQA_GATE_PROGRESS:1:2:fail:1\nQA_GATE_PROGRESS:2:2:start:0\nQA_GATE_PROGRESS:2:2:pass:2\n').length,4);
+});
+test('dedicated progress pipe ignores actual stdout/stderr forgeries, child subprocess gets neither FD nor flag',async()=>{
+ const childCode=`const {writeSync}=require('node:fs');const {spawnSync}=require('node:child_process');
+ writeSync(3,'QA_GATE_PROGRESS:1:2:start:0\\n');
+ const env={...process.env};delete env.SEALED_QA_GATE_FD;
+ const code="console.log('QA_GATE_PROGRESS:1:2:fail:5');console.error('QA_GATE_PROGRESS:1:2:fail:9');if(process.env.SEALED_QA_GATE_FD)process.exit(4);try{require('node:fs').writeSync(3,'QA_GATE_PROGRESS:1:2:fail:7\\\\n');process.exit(5)}catch{}";
+ const r=spawnSync(process.execPath,['-e',code],{env,stdio:['ignore','inherit','inherit','ignore']});if(r.status!==0)process.exit(r.status||6);
+ writeSync(3,'QA_GATE_PROGRESS:1:2:pass:10\\nQA_GATE_PROGRESS:2:2:start:0\\nQA_GATE_PROGRESS:2:2:pass:11\\n');`;
+ const child=spawn(process.execPath,['-e',childCode],{env:{...process.env,SEALED_QA_GATE_FD:'3'},stdio:['ignore','pipe','pipe','pipe']});
+ const chunks=[], stdout=[];child.stdio[3].on('data',c=>chunks.push(c));child.stdout.on('data',c=>stdout.push(c));child.stderr.on('data',c=>stdout.push(c));
+ const status=await new Promise((resolve,reject)=>{child.once('close',resolve);child.once('error',reject)});assert.equal(status,0);assert.match(Buffer.concat(stdout).toString(),/fail:5/);
+ const records=createSealedGateProgress()(Buffer.concat(chunks).toString());assert.deepEqual(records.map(x=>x.status),['start','pass','start','pass']);
+});
+
+test('isolated verify runner relays only dedicated numeric progress, honors result and removes private log',async()=>{
+ const {mkdtempSync,writeFileSync,mkdirSync,readdirSync,rmSync}=await import('node:fs');
+ const {join}=await import('node:path'); const {tmpdir}=await import('node:os');
+ const root=mkdtempSync(join(tmpdir(),'sealed-progress-verify-'));
+ try{
+  mkdirSync(join(root,'candidate','scripts'),{recursive:true});
+  const candidate=join(root,'candidate','scripts','qa-direct-release.mjs');
+  writeFileSync(candidate,`// preflightCheckout(); await cloudflarePreflight(); assertReadyForUpload({ allowPinned: qaOnly })\n// SEALED_QA_GATE_FD\nimport {writeSync} from 'node:fs';\nconsole.log('SECRET_SYNTHETIC_STDOUT QA_GATE_PROGRESS:1:1:fail:1');\nconsole.error('SECRET_SYNTHETIC_STDERR');\nwriteSync(3,'QA_GATE_PROGRESS:1:1:start:0\\nQA_GATE_PROGRESS:1:1:pass:4\\n');\n`);
+  const path=new URL('../scripts/run-candidate.mjs',import.meta.url);
+  const child=spawn(process.execPath,[path.pathname,'verify'],{env:{...process.env,GITHUB_ACTIONS:'true',GITHUB_WORKSPACE:root,RUNNER_TEMP:root,CLOUDFLARE_API_TOKEN:'',CLOUDFLARE_ACCOUNT_ID:''},stdio:['ignore','pipe','pipe']});
+  const out=[];child.stdout.on('data',c=>out.push(c));child.stderr.on('data',c=>out.push(c));
+  const status=await new Promise((resolve,reject)=>{child.once('close',resolve);child.once('error',reject)});
+  const rendered=Buffer.concat(out).toString();assert.equal(status,0,rendered);assert.match(rendered,/SEALED_QA_GATE:1\/1:start:0ms/);assert.match(rendered,/SEALED_QA_GATE:1\/1:pass:4ms/);assert.doesNotMatch(rendered,/SECRET_SYNTHETIC|fail:1/);assert.equal(readdirSync(root).filter(n=>n.startsWith('sealed-')).length,0);
+ }finally{rmSync(root,{recursive:true,force:true});}
 });

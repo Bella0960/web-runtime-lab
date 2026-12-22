@@ -107,3 +107,37 @@ export function summarizeSealedBrowserFailure(log) {
   const allowed = [0, 1, ...[375,390,430].flatMap(w => Array.from({length:8},(_,i)=>w+i))];
   return allowed.includes(phase) ? {phase, code:last[2]} : null;
 }
+
+// Strict numeric telemetry from the candidate's dedicated pipe, never from
+// private child stdout/stderr. It is for observation only; exit and the
+// actual publication receipt remain the sole sources of release truth.
+export function createSealedGateProgress({stopOnFail=true}={}) {
+  let tail='', oversized=false, total=0, next=1, active=0, stopped=false;
+  return chunk => {
+    if (stopped) return [];
+    const out=[];
+    for (const piece of String(chunk).split(/(\n)/)) {
+      if (stopped) break;
+      if (piece !== '\n') {
+        if (!oversized) { tail+=piece; if(tail.length>96){tail='';oversized=true;} }
+        continue;
+      }
+      if (!oversized) {
+        const match=tail.match(/^QA_GATE_PROGRESS:([1-9][0-9]?):([1-9][0-9]?):(start|pass|fail):([0-9]{1,7})\r?$/);
+        if (match) {
+          const number=Number(match[1]), count=Number(match[2]), status=match[3], elapsedMs=Number(match[4]);
+          if (count<=51 && number<=count && (!total || total===count) && elapsedMs<=5400000) {
+            if(status==='start' && elapsedMs===0 && !active && number===next) {
+              total=count;active=number;out.push({number,total,status,elapsedMs});
+            } else if(status!=='start' && active===number) {
+              active=0;next++;out.push({number,total,status,elapsedMs});
+              if(status==='fail' && stopOnFail) stopped=true;
+            }
+          }
+        }
+      }
+      tail='';oversized=false;
+    }
+    return out;
+  };
+}

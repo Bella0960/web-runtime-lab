@@ -1,7 +1,7 @@
 // Execute an isolated, credential-scoped validation without exposing source logs.
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, readSync, statSync, openSync, closeSync, unlinkSync, realpathSync } from 'node:fs';
-import { summarizeSealedFailure, summarizeSealedNodeFailures, summarizeSealedBrowserFailure } from './sealed-failure-summary.mjs';
+import { summarizeSealedFailure, summarizeSealedNodeFailures, summarizeSealedBrowserFailure, createSealedGateProgress } from './sealed-failure-summary.mjs';
 import { assertApprovedQaTarget } from './qa-target-guard.mjs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -33,6 +33,9 @@ if (!releaseSource.includes('preflightCheckout();') ||
 }
 
 const environment = { ...process.env };
+// Only reviewed candidates that implement the dedicated channel receive its flag.
+if (releaseSource.includes('SEALED_QA_GATE_FD')) environment.SEALED_QA_GATE_FD='3';
+else delete environment.SEALED_QA_GATE_FD;
 const args = [script];
 // Run the complete diagnostic sweep only for non-deploy validation.
 // Release remains strict fail-fast with all existing deployment guards.
@@ -82,8 +85,19 @@ try {
     const child = spawn(process.execPath, args, {
       cwd: source,
       env: environment,
-      stdio: ['ignore', descriptor, descriptor]
+      stdio: ['ignore', descriptor, descriptor, 'pipe']
     });
+    const gateProgress = createSealedGateProgress({stopOnFail:mode==='release'});
+    let lastGate = null;
+    child.stdio?.[3]?.on('data', chunk=>{
+      try {
+        for(const r of gateProgress(chunk.toString('utf8'))) {
+          lastGate=r;
+          console.log('SEALED_QA_GATE:'+r.number+'/'+r.total+':'+r.status+':'+r.elapsedMs+'ms');
+        }
+      } catch (_) { /* telemetry must never affect release safety */ }
+    });
+    child.stdio?.[3]?.on('error',()=>{});
     const stages = [
       ['preflight', /Pinned existing QA Worker version before tests:/],
       ['regression', /Validating original [A-Z]+ QA candidate/],
@@ -113,7 +127,11 @@ try {
       } catch { /* progress output must never affect release safety */ }
     };
     const timer = setInterval(progress, 1000);
-    const timeout = setTimeout(() => { timedOut = true; child.kill('SIGTERM'); }, 75 * 60 * 1000);
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      if(lastGate?.status==='start') console.error('SEALED_QA_GATE_TIMEOUT:'+lastGate.number+'/'+lastGate.total);
+      child.kill('SIGTERM');
+    }, 75 * 60 * 1000);
     let finished = false;
     const finish = result => {
       if (finished) return;
