@@ -3,6 +3,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, readSync, statSync, openSync, closeSync, unlinkSync, realpathSync } from 'node:fs';
 import { summarizeSealedFailure, summarizeSealedNodeFailures, summarizeSealedBrowserFailure, createSealedGateProgress } from './sealed-failure-summary.mjs';
 import { assertApprovedQaTarget } from './qa-target-guard.mjs';
+import { validateEcoPerformanceReceipt } from './eco-performance-receipt.mjs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
@@ -264,27 +265,8 @@ try {
         throw new Error('Cannot pin ECO browser performance receipt to a verified SHA');
       }
       const receipt = JSON.parse(readFileSync(receiptPath, 'utf8'));
-      if (receipt.gitHead !== actual.stdout.trim() ||
-          receipt.scope !== 'synthetic-browser-account-metadata (not real Worker login)' ||
-          !Array.isArray(receipt.viewports) ||
-          receipt.viewports.join(',') !== '375,390,430') {
-        throw new Error('ECO browser performance receipt missing or candidate mismatched');
-      }
-      for (const width of [375, 390, 430]) {
-        const times = ['singleChatMemoryQueryMs', 'syntheticAccountSwitchMs',
-          'syntheticAccountIsolationQueryMs'].map(key => {
-            const value = receipt.timings?.[key + width];
-            if (typeof value !== 'number' || !Number.isFinite(value) ||
-                value < 0 || value > 120000) {
-              throw new Error('ECO browser metric missing: ' + key + width);
-            }
-            return value.toFixed(3);
-          });
-        console.log('ECO_CHROMIUM_METRIC:' + width +
-          ':memory_query_ms=' + times[0] +
-          ':synthetic_account_switch_ms=' + times[1] +
-          ':synthetic_account_query_ms=' + times[2]);
-      }
+      const metrics = validateEcoPerformanceReceipt(receipt, actual.stdout.trim());
+      for (const metric of metrics) console.log(metric);
     }
   }
   console.log(mode === 'release'
