@@ -115,3 +115,57 @@ test('candidate checkout preserves complete ancestry for the deployed baseline g
   assert.doesNotMatch(checkout, /--depth|--shallow|--single-branch|SOURCE_READ_TOKEN|CANDIDATE_READ_TOKEN|persist-credentials: true/);
   assert.match(yaml,/git\(\['rev-parse','HEAD'\]\) !== process\.env\.EXPECTED_SHA/);
 });
+
+
+// The expanded performance receipt is pinned to the exact candidate and all
+// eight measured viewports, including the original three phone sizes.
+import { validateEcoPerformanceReceipt } from '../scripts/eco-performance-receipt.mjs';
+function performanceFixture() {
+  const viewports = [320,360,375,390,430,480,768,1024];
+  const receipt = {
+    gitHead: sha, schemaVersion: 1, browser: 'Chromium',
+    scope: 'synthetic-browser-account-metadata (not real Worker login)',
+    viewports, timings: {}, checked: {}, errors: []
+  };
+  for (const width of viewports) {
+    for (const key of ['singleChatMemoryQueryMs','syntheticAccountSwitchMs','syntheticAccountIsolationQueryMs']) {
+      receipt.timings[key + width] = width / 100;
+    }
+    for (const key of ['lifeDetailAndMenu','firstMeetAndRoute','reunionAndReturn','chatMemoryScoped','accountIsolationSynthetic']) {
+      receipt.checked[key + width] = true;
+    }
+  }
+  return receipt;
+}
+test('ECO receipt validates and emits measured metrics at all eight sizes', () => {
+  const lines = validateEcoPerformanceReceipt(performanceFixture(), sha);
+  assert.equal(lines.length, 8);
+  assert.equal(lines[0], 'ECO_CHROMIUM_METRIC:320:memory_query_ms=3.200:synthetic_account_switch_ms=3.200:synthetic_account_query_ms=3.200');
+  assert.match(lines[7], /^ECO_CHROMIUM_METRIC:1024:/);
+  assert.ok(lines.some(line => line.startsWith('ECO_CHROMIUM_METRIC:375:')));
+  assert.ok(lines.some(line => line.startsWith('ECO_CHROMIUM_METRIC:390:')));
+  assert.ok(lines.some(line => line.startsWith('ECO_CHROMIUM_METRIC:430:')));
+  assert.match(runner, /validateEcoPerformanceReceipt\(receipt, actual\.stdout\.trim\(\)\)/);
+});
+test('ECO receipt rejects wrong candidate, old or unordered sizes, fake data and missing checks', () => {
+  for (const change of [
+    r => r.gitHead = 'b'.repeat(40),
+    r => r.scope = 'production',
+    r => r.browser = 'WebKit',
+    r => r.schemaVersion = 2,
+    r => r.viewports = [375,390,430],
+    r => r.viewports.reverse(),
+    r => r.viewports[0] = '320',
+    r => r.errors.push('synthetic failure'),
+    r => r.timings.singleChatMemoryQueryMs375 = -1,
+    r => r.timings.syntheticAccountSwitchMs1024 = 120001,
+    r => r.timings.singleChatMemoryQueryMs320 = NaN,
+    r => delete r.timings.syntheticAccountIsolationQueryMs768,
+    r => delete r.checked.accountIsolationSynthetic430,
+    r => r.checked.lifeDetailAndMenu320 = false
+  ]) {
+    const receipt = performanceFixture();
+    change(receipt);
+    assert.throws(() => validateEcoPerformanceReceipt(receipt, sha), /ECO browser/);
+  }
+});
