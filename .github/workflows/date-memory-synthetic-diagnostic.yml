@@ -15,48 +15,22 @@ jobs:
       - name: Fetch immutable public candidate without credentials
         run: |
           git clone --no-checkout https://github.com/Bella0960/q7v2k9n4x6r8.git candidate
-          git -C candidate fetch --no-tags origin b2a21fa6b9cccda79417046e314b698c47d1a78d
-          git -C candidate checkout --detach b2a21fa6b9cccda79417046e314b698c47d1a78d
+          git -C candidate fetch --no-tags origin f3b441a9b3cfad617d9513a7ff492a85e79bd931
+          git -C candidate checkout --detach f3b441a9b3cfad617d9513a7ff492a85e79bd931
       - name: Build and install pinned test browsers
         working-directory: candidate
         run: |
           npm ci
           npm run build
           npx playwright install --with-deps chromium webkit
-      - name: Run existing synthetic regression with precise assertion positions
+      - name: Repeat stronger unmodified test against pinned candidate
         working-directory: candidate
         run: |
-          python - <<'PY'
-          from pathlib import Path
-          p=Path('tests/date-story-drawer-to-chat.browser.test.mjs')
-          s=p.read_text()
-          marker='  assert.match(wire,/门口的红灯笼/);assert.match(wire,/银色风筝/);assert.doesNotMatch(wire,/紫铜钥匙|绯色信封/);'
-          assert s.count(marker)==1
-          s=s.replace(marker,"  console.log('SYNTHETIC_CHECK',name,JSON.stringify({confirmed:wire.includes('门口的红灯笼'),old:wire.includes('银色风筝'),private:/紫铜钥匙|绯色信封/.test(wire),stored:(await mem()).some(m=>m.content.includes('门口的红灯笼'))}));\n  assert.match(wire,/门口的红灯笼/);\n  assert.match(wire,/银色风筝/);\n  assert.doesNotMatch(wire,/紫铜钥匙|绯色信封/);")
-          # Observe only the single synthetic role memory key; no actual account data.
-          s=s.replace("  const page=await ctx.newPage();", r"""  await ctx.addInitScript(()=>{
-            for(const key of ['setItem','removeItem','clear']){
-              const fn=Storage.prototype[key];
-              Storage.prototype[key]=function(k,v){
-                const result=fn.apply(this,arguments);
-                if(key==='clear'||String(k).endsWith('chat_memories_role_a')){
-                  const trace=(new Error()).stack.split(String.fromCharCode(10)).slice(2,6).map(x=>x.split('/').pop());
-                  console.log('SYNTHETIC_WRITE',JSON.stringify({key,red:String(v||'').includes('门口的红灯笼'),page:location.pathname,trace}));
-                }
-                return result;
-              };
-            }
-          });
-          const page=await ctx.newPage();page.on('console',msg=>{if(msg.text().startsWith('SYNTHETIC_WRITE'))console.log(msg.text());});""")
-          s=s.replace("  assert.equal(calls.length,n);wire=await ask(", "  console.log('SYNTHETIC_PRE_NAV', name, JSON.stringify({stored:(await mem()).some(m=>m.content.includes('门口的红灯笼'))}));\n  assert.equal(calls.length,n);wire=await ask(")
-          s=s.replace("   next=answer;const start=calls.length;", "   console.log('SYNTHETIC_BEFORE_SEND', name, JSON.stringify({second:question.includes('这次'),stored:(await mem()).some(m=>m.content.includes('门口的红灯笼'))}));\n   next=answer;const start=calls.length;")
-          p.write_text(s)
-          PY
           node --check tests/date-story-drawer-to-chat.browser.test.mjs
           failures=0
-          for i in 1 2 3 4 5 6; do
+          for i in 1 2 3 4 5 6 7 8; do
             echo "Synthetic round $i"
             node --test tests/date-story-drawer-to-chat.browser.test.mjs > "/tmp/synthetic-date-$i.log" 2>&1 || failures=$((failures+1))
-            grep -E 'SYNTHETIC_CHECK|SYNTHETIC_WRITE|SYNTHETIC_PRE_NAV|SYNTHETIC_BEFORE_SEND|^ok |^not ok |tests/date-story-drawer-to-chat.browser.test.mjs:[0-9]+|^# (pass|fail)' "/tmp/synthetic-date-$i.log" || true
+            grep -E '^ok |^not ok |tests/date-story-drawer-to-chat.browser.test.mjs:[0-9]+|^# (pass|fail)' "/tmp/synthetic-date-$i.log" || true
           done
           test "$failures" -eq 0
