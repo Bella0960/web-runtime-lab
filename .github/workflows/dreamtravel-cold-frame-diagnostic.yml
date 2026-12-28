@@ -1,0 +1,58 @@
+name: Isolated dreamtravel cold frame diagnostic
+on:
+  push:
+    branches: [diagnostic/dreamtravel-675]
+permissions:
+  contents: read
+jobs:
+  frame-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Fetch immutable public candidate
+        run: |
+          git clone --no-checkout https://github.com/Bella0960/q7v2k9n4x6r8.git candidate
+          git -C candidate fetch --no-tags origin 992aa551c8102b0db885fea1b97e861fb09d0c59
+          git -C candidate checkout --detach 992aa551c8102b0db885fea1b97e861fb09d0c59
+      - name: Build and install fixed WebKit
+        working-directory: candidate
+        run: |
+          npm ci
+          npm run build
+          npx playwright install --with-deps webkit
+      - name: Record cold ready and frame timestamps without external requests
+        working-directory: candidate
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('perf/site-navigation.mjs')
+          s=p.read_text()
+          old="const apps = tiles.filter(id => id !== 'beauty').concat('contacts','moments');"
+          assert s.count(old)==1
+          # Targeted diagnostic only, never a substitute for the full navigation gate.
+          s=s.replace(old,"const apps = ['dreamtravel'];")
+          old="  const errors = [];"
+          assert s.count(old)==1
+          s=s.replace(old,"  await p.route('**/*',route=>route.request().url().startsWith(server.origin+'/')||['data:','blob:'].includes(new URL(route.request().url()).protocol)?route.continue():route.abort());\n  const errors = [];")
+          old="        await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));\n        const nav="
+          assert s.count(old)==1
+          s=s.replace(old,"""        const snapshot=()=>({now:Math.round(performance.now()),visible:document.visibilityState,grain:document.documentElement.classList.contains('dream-grain-ready')});
+                  const before=snapshot();let frame1,frame2;
+                  await new Promise(r=>requestAnimationFrame(()=>{frame1=snapshot();requestAnimationFrame(()=>{frame2=snapshot();r()})}));
+                  const frameDiagnostic={before,frame1,frame2};
+                  const nav=""")
+          old="return {ready,ms:Date.now()-at,doc:"
+          assert s.count(old)==1
+          s=s.replace(old,"return {frameDiagnostic,ready,ms:Date.now()-at,doc:")
+          p.write_text(s)
+          PY
+          node --check perf/site-navigation.mjs
+          for i in 1 2 3; do
+            echo "Cold frame diagnostic fresh browser $i"
+            ENGINE=webkit N=5 node perf/site-navigation.mjs > "/tmp/dream-frame-$i.log" 2>&1 || true
+            grep -E 'dreamtravel|site-nav webkit' "/tmp/dream-frame-$i.log" | tail -18 || true
+          done
+          echo 'Diagnostic only: outside requests blocked; routing changes HTTP cache behavior. No release attempted.'
