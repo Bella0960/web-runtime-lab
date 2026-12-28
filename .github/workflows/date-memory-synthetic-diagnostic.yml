@@ -32,9 +32,10 @@ jobs:
           s=p.read_text()
           marker='  assert.match(wire,/门口的红灯笼/);assert.match(wire,/银色风筝/);assert.doesNotMatch(wire,/紫铜钥匙|绯色信封/);'
           assert s.count(marker)==1
-          s=s.replace(marker,"  console.log('SYNTHETIC_CHECK',name,JSON.stringify({confirmed:wire.includes('门口的红灯笼'),old:wire.includes('银色风筝'),private:/紫铜钥匙|绯色信封/.test(wire),stored:(await mem()).some(m=>m.content.includes('门口的红灯笼'))})));\n  assert.match(wire,/门口的红灯笼/);\n  assert.match(wire,/银色风筝/);\n  assert.doesNotMatch(wire,/紫铜钥匙|绯色信封/);")
+          s=s.replace(marker,"  console.log('SYNTHETIC_CHECK',name,JSON.stringify({confirmed:wire.includes('门口的红灯笼'),old:wire.includes('银色风筝'),private:/紫铜钥匙|绯色信封/.test(wire),stored:(await mem()).some(m=>m.content.includes('门口的红灯笼'))}));\n  assert.match(wire,/门口的红灯笼/);\n  assert.match(wire,/银色风筝/);\n  assert.doesNotMatch(wire,/紫铜钥匙|绯色信封/);")
           p.write_text(s)
           PY
+          node --check tests/date-story-drawer-to-chat.browser.test.mjs
           failures=0
           for i in 1 2 3; do
             echo "Synthetic round $i"
