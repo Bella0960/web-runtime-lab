@@ -1,0 +1,56 @@
+name: Isolated synthetic music-artwork diagnostic
+on:
+  push:
+    branches: [diagnostic/music-artwork-486]
+permissions:
+  contents: read
+jobs:
+  music-artwork:
+    runs-on: ubuntu-latest
+    timeout-minutes: 24
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Fetch immutable candidate without credentials
+        run: |
+          git clone --no-checkout https://github.com/Bella0960/q7v2k9n4x6r8.git candidate
+          git -C candidate fetch --no-tags origin 0d74dd3c4653200e6de6e0e4d566eed32daeb139
+          git -C candidate checkout --detach 0d74dd3c4653200e6de6e0e4d566eed32daeb139
+      - name: Build and install browsers
+        working-directory: candidate
+        run: |
+          npm ci
+          npm run build
+          npx playwright install --with-deps chromium webkit
+      - name: Repeat original assertions with synthetic artwork diagnostics
+        working-directory: candidate
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('tests/music-home-artwork.browser.test.mjs')
+          s=p.read_text()
+          old="const painted=sel=>page.waitForFunction(sel=>{const i=document.querySelector(sel+' img');return i&&i.complete&&i.naturalWidth>0;},sel);"
+          new="""let paintNumber=0;
+           const painted=async sel=>{
+            const stage=++paintNumber,t=Date.now();
+            try{
+              await page.waitForFunction(sel=>{const i=document.querySelector(sel+' img');return i&&i.complete&&i.naturalWidth>0;},sel);
+              console.log('ART_PAINT',name,stage,sel,'PASS',Date.now()-t);
+            }catch(error){
+              const state=await page.evaluate(sel=>{const c=document.querySelector(sel),i=c?.querySelector('img');let m={};try{m=JSON.parse(localStorage.getItem('music_cover_assets_v1')||'{}')}catch(_){};return {container:!!c,image:!!i,complete:!!i?.complete,width:i?.naturalWidth||0,source:i?.getAttribute('src')?.split(':')[0]||'',records:!!m['collection:records'],library:!!m['collection:library'],catalog:!!m.local_art_fixture,scopeReady:!!window.__MAO_ACCOUNT_SCOPE__?.ready,founder:window.__MAO_ACCOUNT_SCOPE__?.role==='super_admin',visiblePage:document.querySelector('.page.active')?.id||''}},sel).catch(()=>({unavailable:true}));
+              console.log('ART_PAINT',name,stage,sel,'FAIL',Date.now()-t,JSON.stringify(state));
+              throw error;
+            }
+           };"""
+          assert s.count(old)==1
+          p.write_text(s.replace(old,new))
+          PY
+          node --check tests/music-home-artwork.browser.test.mjs
+          failures=0
+          for i in 1 2 3 4 5 6; do
+            echo "Synthetic artwork round $i"
+            node --test tests/music-home-artwork.browser.test.mjs > "/tmp/music-art-$i.log" 2>&1 || failures=$((failures+1))
+            grep -E 'ART_PAINT|^ok |^not ok |tests/music-home-artwork.browser.test.mjs:[0-9]+|^# (pass|fail)' "/tmp/music-art-$i.log" || true
+          done
+          test "$failures" -eq 0
