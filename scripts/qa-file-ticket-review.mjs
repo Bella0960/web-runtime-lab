@@ -3,8 +3,8 @@ import {trustedGuideSurface} from './qa-reviewed-surface-v4.mjs';
 
 // Core policy and real business pair are independently pinned. The live
 // receipt must be the core commit before this exact module exception applies.
-export const fileTicketCore='74caf34fe79a3226d908f7fc7cee10117b8ac7d1';
-export const fileTicketHead='5bbdf4ec7b94e10123ac2de4689d0406bbcc6c07';
+export const fileTicketCore='8ab66638f15cc3f57a1a80f8bc37b0f5b33c8f91';
+export const fileTicketHead='66d3f23d3cda65289645a5422f7b593e503d73a3';
 export const fileTicketRunner='89b028d255cb4b1333535cdc25e654b201ab9fd0';
 export const fileTicketPlan='bf47777996d07c9e89d84571447f7ce2d04f45d1';
 const pins={
@@ -12,10 +12,10 @@ const pins={
   "scripts/qa-release-plan.mjs": "100644 blob bf47777996d07c9e89d84571447f7ce2d04f45d1\tscripts/qa-release-plan.mjs\n",
   "scripts/qa-install-webkit.mjs": "100644 blob 37d431af02da84f86310074462c9db6a8fa05f56\tscripts/qa-install-webkit.mjs\n",
   "scripts/qa-timings.mjs": "100644 blob 4ffd439d0466dba43fd361e342167a7ad54d8c03\tscripts/qa-timings.mjs\n",
-  "shared/js/chat-v21-p0.js": "100644 blob 2a211c04a0f7f3c707a5b6bb1dfb1227d890f0d9\tshared/js/chat-v21-p0.js\n",
+  "shared/js/chat-v21-p0.js": "100644 blob 68fb3efade975caa82b3dea4904fea0f2d5f8beb\tshared/js/chat-v21-p0.js\n",
   "tests/chat-file-legacy-label.browser.mjs": "100644 blob b09cadab5e0986df05874f1d67d4eaf6f1978c93\ttests/chat-file-legacy-label.browser.mjs\n",
   "tests/chat-file-writer.browser.test.mjs": "100644 blob 2105681516825ca761e4d94d438eda277b019718\ttests/chat-file-writer.browser.test.mjs\n",
-  "tests/chat-file-writer.browser.mjs": "100644 blob 6f9ed991ddaebeecb1dde07a96a43d0a04683750\ttests/chat-file-writer.browser.mjs\n",
+  "tests/chat-file-writer.browser.mjs": "100644 blob cf7752a9fd67c7d3f79101c9878ef5afc77fb2de\ttests/chat-file-writer.browser.mjs\n",
   "tests/chat-image-reload.browser.test.mjs": "100644 blob 48bf9c14a3e79f4736554266200e7afeabf7c144\ttests/chat-image-reload.browser.test.mjs\n",
   "tests/group-file-archive.browser.mjs": "100644 blob 7773a8a7bdcc387c9942ec5a32601b848c174411\ttests/group-file-archive.browser.mjs\n",
   "tests/chat-composer-button-boundary.browser.mjs": "100644 blob c2f8424286b93ee5d986a8c7ec305d0f1d2556ba\ttests/chat-composer-button-boundary.browser.mjs\n",
