@@ -29,4 +29,17 @@ jobs:
           node --test --test-concurrency=1 tests/r21-cantonese-translation.browser.test.mjs tests/r8-translation-regression.browser.test.mjs tests/r8-language.browser.test.mjs tests/r21-auto-translation.browser.mjs tests/chat-regression-contract.test.mjs tests/chat-data-isolation.test.mjs tests/r91-chat-ui-contract.test.mjs tests/settings-delete-translation.browser.mjs tests/tutorial-page-contract.test.mjs tests/tutorial-dated-playbook.browser.test.mjs tests/tutorial-public-notices.browser.test.mjs >/tmp/verify.log 2>&1
           status=$?
           grep -E '^ok |^not ok |^# (tests|pass|fail)|at .*tests/.*:[0-9]+:[0-9]+|AssertionError|TimeoutError|location:|failureType:|code:|locator.waitFor:|page.waitForURL:|page.waitForFunction:' /tmp/verify.log | cut -c1-400 || true
+          # The failed dialect suite contains only synthetic messages. Emit its
+          # assertion type, numeric expectations and stack locations, not raw logs.
+          python3 - <<'PY'
+          import re
+          lines=open('/tmp/verify.log',encoding='utf8',errors='replace').read().splitlines()
+          for i,line in enumerate(lines):
+              if re.match(r'not ok \d+ - (chromium|webkit) automatic foreign and dialect',line):
+                  print('DIALECT_FAILURE '+line)
+                  for value in lines[i+1:i+35]:
+                      if re.match(r'(ok |not ok )',value):break
+                      if re.search(r'\b(?:expected|actual|operator):\s*\d+\s*$|r21-cantonese-translation\.browser\.test\.mjs:\d+:\d+|AssertionError|TimeoutError|Expected values to be strictly equal|strictEqual|deepEqual',value):
+                          print(value[:300])
+          PY
           exit "$status"
