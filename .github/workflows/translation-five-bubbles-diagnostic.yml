@@ -16,9 +16,9 @@ jobs:
         run: |
           set -euo pipefail
           git clone --no-checkout https://github.com/Bella0960/q7v2k9n4x6r8.git candidate
-          git -C candidate checkout --detach 0f7eb1892858d4dbc84a203ef3a4bbf53737262b
+          git -C candidate checkout --detach 3d425437c963a5f0d86c35ea8b2c9a183afa4da4
           cd candidate
-          test "$(git rev-parse HEAD)" = "0f7eb1892858d4dbc84a203ef3a4bbf53737262b"
+          test "$(git rev-parse HEAD)" = "3d425437c963a5f0d86c35ea8b2c9a183afa4da4"
           npm ci >/tmp/install.log 2>&1
           npm run build >/tmp/build.log 2>&1
           echo EXACT_BUILD_OK
@@ -32,7 +32,7 @@ jobs:
         working-directory: candidate
         run: |
           set +e
-          node --test --test-concurrency=1 tests/r21-five-bubble-dialect.browser.test.mjs tests/r21-cantonese-translation.browser.test.mjs tests/r21-stop-live.browser.mjs >/tmp/result.log 2>&1
+          node --test --test-concurrency=1 tests/r21-five-bubble-dialect.browser.test.mjs tests/r21-cantonese-translation.browser.test.mjs tests/r21-stop-live.browser.mjs tests/chat-reply-bubble-mode.test.mjs >/tmp/result.log 2>&1
           status=$?
           grep -E 'MULTI_BUBBLE_OK|RELOAD_OK|RECOVERY_OK|SYNTHETIC_COVERAGE|RELOAD_DIAGNOSTIC|EXTRA_REQUEST|BEFORE_RELOAD|AFTER_RELOAD|^  (error|actual|expected|operator|code):|^# (tests|pass|fail)|^not ok |AssertionError|TimeoutError|at .*:[0-9]+:[0-9]+' /tmp/result.log | cut -c1-250 || true
           exit "$status"
