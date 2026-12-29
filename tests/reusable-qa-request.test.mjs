@@ -203,3 +203,24 @@ test('scope reader refuses a noncanonical origin before sending a request',async
     assert.equal(called,false);
   } finally {globalThis.fetch=original}
 });
+
+test('scheduled and manual live regression are read-only and pinned to the canonical receipt',()=>{
+  const workflow=readFileSync(new URL('../.github/workflows/qa-live-regression.yml',import.meta.url),'utf8');
+  assert.match(workflow,/schedule:[\s\S]*workflow_dispatch:/);
+  assert.match(workflow,/await liveSha\(process.env.QA_RECEIPT_URL\)/);
+  assert.match(workflow,/github.triggering_actor == github.repository_owner/);
+  assert.match(workflow,/CANDIDATE_SHA: \$\{\{ needs.baseline.outputs.sha \}\}/);
+  assert.match(workflow,/QA_REQUIRE_FULL: '1'/);
+  assert.match(workflow,/run: node scripts\/run-candidate.mjs verify/);
+  assert.doesNotMatch(workflow,/CLOUDFLARE|DEPLOY_TOKEN|release --|run-candidate.mjs release|: write/);
+  const common='      - name: Pin published candidate for credential-free regression';
+  assert.equal(workflow.split(common)[1],yaml.split(common)[1].replaceAll('needs.preflight','needs.baseline'));
+});
+
+test('regression history can only raise release risk and never grants deployment',()=>{
+  const guard=yaml.split('      - name: Require full checks if recent regression is unresolved')[1].split('      - name: Automatically select scope')[0];
+  assert.match(guard,/qa-live-regression\.yml\/runs/);
+  assert.match(guard,/if ! gh api/);
+  assert.match(guard,/QA_REQUIRE_FULL=1/);
+  assert.doesNotMatch(guard,/QA_REQUIRE_FULL=0|DEPLOY_TOKEN|run-candidate/);
+});
