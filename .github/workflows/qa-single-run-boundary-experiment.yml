@@ -1,0 +1,16 @@
+name: Synthetic single-run boundary experiment
+on:
+  push:
+    branches: [experiment/qa-single-run-boundary-1229]
+permissions:
+  contents: read
+jobs:
+  boundary:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exercise isolated synthetic verification and sealing
+        run: python3 experiments/qa-single-run-boundary.py
