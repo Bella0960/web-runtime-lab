@@ -24,7 +24,7 @@ jobs:
           git init -q product
           git -C product fetch --quiet --depth=8 https://github.com/Bella0960/q7v2k9n4x6r8.git e896edfc5c6de5783e20dc50ec7bfd8201edc85a
           git -C product checkout -q --detach FETCH_HEAD
-          node --input-type=module - <<'NODE'
+          node --input-type=module - 2>/tmp/surface-proof-errors.log <<'NODE'
           import assert from 'node:assert/strict';
           import {execFileSync} from 'node:child_process';
           import {trustedScope} from './controller/scripts/qa-scope.mjs';
@@ -54,12 +54,12 @@ jobs:
             return g(['commit-tree',g(['write-tree']),'-p',current,'-m','temporary controller contract']);
           };
           const exact=source.replace('#p-chat .composer-row{gap:12px}','#p-chat .composer-row{gap:14px}');
-          assert.notEqual(exact,source);
+          assert.ok(exact!==source,'missing known composer fixture');
           const good=temp(r21,exact);assert.equal(trustedScope(current,good,git),true);
           assert.equal(getReleasePlan(current,good).mode,'presentation');
-          const moments=source.replace('id="p-moments"','id="p-moments" data-test-only="1"');assert.notEqual(moments,source);
+          const moments=source.replace('.momenttext{font:14px/1.8 var(--serif);letter-spacing:1px;color:#333;margin-bottom:12px}', '.momenttext{font:14px/1.8 var(--serif);letter-spacing:1px;color:#333;margin-bottom:14px}');assert.ok(moments!==source,'missing known Moments text style');
           assert.equal(trustedScope(current,temp(r21,moments),git),false);
-          assert.equal(trustedScope(current,temp(r21,exact.replace('id="p-moments"','id="p-moments" data-test-only="1"')),git),false);
+          assert.equal(trustedScope(current,temp(r21,exact.replace('.momenttext{font:14px/1.8 var(--serif);letter-spacing:1px;color:#333;margin-bottom:12px}', '.momenttext{font:14px/1.8 var(--serif);letter-spacing:1px;color:#333;margin-bottom:14px}')),git),false);
           for(const alias of ['chat/moments/moments.html','chat/moments/my-moments.html'])
             assert.equal(trustedScope(current,temp(alias,git('show',current+':'+alias)+'\n'),git),false);
           console.log('REAL_SURFACE_IDENTITY_OK composer=exact-local-gap other-r21=full moments=full mixed=full old-aliases=full');
