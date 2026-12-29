@@ -1,0 +1,60 @@
+name: Isolated Dock page flow evidence
+on:
+  push:
+    branches: [diagnostic/dock-page-g49-1230]
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Build exactly reviewed QA candidate
+        run: |
+          set -euo pipefail
+          git clone -q --no-checkout https://github.com/Bella0960/q7v2k9n4x6r8.git candidate
+          cd candidate
+          git checkout -q --detach a5f6939dd5488907084d7955b160c2c772a37908
+          test "$(git rev-parse HEAD)" = 'a5f6939dd5488907084d7955b160c2c772a37908'
+          npm ci --no-audit --no-fund >/tmp/npm.log 2>&1
+          npm run build >/tmp/build.log 2>&1
+          echo DOCK_BUILD_OK
+      - name: Provision real browser engines
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          node node_modules/playwright/cli.js install --with-deps chromium >/tmp/chromium.log 2>&1 || { echo CHROMIUM_INSTALL_FAILED; exit 1; }
+          node scripts/qa-install-webkit.mjs >/tmp/webkit.log 2>&1 || { echo WEBKIT_INSTALL_FAILED; grep -E '^QA_WEBKIT_(PROVISION|INSTALL_ATTEMPT):' /tmp/webkit.log || true; exit 1; }
+      - name: Preserve real interactions, report only synthetic paging state on failure
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          f=Path('tests/desktop-dock-global-style.browser.test.mjs')
+          s=f.read_text()
+          start=s.index('  const pick=p.locator')
+          s=s[:start]+"""  await p.evaluate(()=>{window.__flow=[];for(const kind of ['touchstart','touchmove','touchend','click','pointerdown','pointerup'])document.addEventListener(kind,e=>{if(window.__flow.length<50)window.__flow.push({kind,dot:e.target.closest?.('.dot')?.dataset.page||'',hit:!!e.target.closest?.('#homeScreen'),x:Math.round(e.changedTouches?.[0]?.clientX??e.clientX??0)});},{passive:true,capture:true});});
+          """+s[start:]
+          old='  const atPage=n=>p.waitForFunction'
+          assert s.count(old)==1
+          a=s.index(old)
+          b=s.index('\n',a)
+          line=s[a:b].replace('const atPage=n=>','const rawAtPage=n=>')
+          s=s[:a]+line+"""
+            const atPage=async n=>{try {await rawAtPage(n);console.log('DOCK_PHASE_OK '+name+' '+(n===to?'dot':'swipe'));}catch(e){const state=await p.evaluate(()=>({w:innerWidth,pos:Math.round(document.querySelector('#homeScreen').scrollLeft),active:Number(document.querySelector('.page-dots .dot.active')?.dataset.page),paging:document.body.classList.contains('home-paging'),drag:document.body.classList.contains('home-dragging'),events:window.__flow}));console.log('DOCK_PHASE_FAIL '+name+' '+(n===to?'dot':'swipe')+' n='+n+' '+JSON.stringify(state));throw e;}};
+          """+s[b:]
+          Path('tests/.dock-flow-local.test.mjs').write_text(s)
+          PY
+          node --check tests/.dock-flow-local.test.mjs
+          failed=0
+          for i in 1 2 3 4; do
+            echo DOCK_ROUND_$i
+            node --test --test-name-pattern='four custom Dock' tests/.dock-flow-local.test.mjs >/tmp/dock.log 2>&1 || failed=1
+            grep -E 'DOCK_PHASE_(OK|FAIL)|^not ok |^# (tests|pass|fail|skipped)' /tmp/dock.log || true
+            if [ "$failed" -eq 1 ]; then break; fi
+          done
+          exit "$failed"
