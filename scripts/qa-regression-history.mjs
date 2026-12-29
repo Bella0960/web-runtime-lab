@@ -4,6 +4,24 @@ import {execFileSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 import {readFileSync} from 'node:fs';
 
+// A discovery-only failed poll cannot have deployed or launched regression.
+// Match the complete known controller job graph; a renamed, new, missing or
+// partly executed job cannot qualify. Never ignore failure of an actual QA job.
+function failedBeforeHandoff(run,jobs){
+  if(run.event!=='schedule'||run.status!=='completed'||run.conclusion!=='failure'||jobs.length!==5)return false;
+  const pre=jobs.filter(j=>j.name==='preflight');
+  if(pre.length!==1||pre[0].status!=='completed'||pre[0].conclusion!=='failure')return false;
+  const steps=pre[0].steps;
+  const expected=[["Set up job","success"],["Run actions/checkout@v4","success"],["Run actions/setup-node@v4","success"],["Validate immutable request","skipped"],["Pull exact candidate from successful source handoff","failure"],["Post Run actions/setup-node@v4","skipped"],["Post Run actions/checkout@v4","success"],["Complete job","success"]];
+  if(!Array.isArray(steps)||steps.length!==expected.length||!expected.every(([name,conclusion],i)=>
+    steps[i]?.status==='completed'&&steps[i]?.name===name&&steps[i]?.conclusion===conclusion))return false;
+  const suffix=' ${{ needs.preflight.outputs.sha }}';
+  return ['request-contract','Owner approval'+suffix,'QA request'+suffix,'Full QA regression'+suffix].every(name=>{
+    const m=jobs.filter(j=>j.name===name);
+    return m.length===1&&m[0].status==='completed'&&m[0].conclusion==='skipped'&&
+      (m[0].steps===null||Array.isArray(m[0].steps)&&m[0].steps.length===0);
+  });
+}
 export function clearHistory(daily,requests,current,loadJobs){
   const valid = data=>Number.isInteger(data?.total_count) && data.total_count>=0 &&
     Array.isArray(data.workflow_runs) && data.workflow_runs.length===Math.min(data.total_count,10);
@@ -30,8 +48,12 @@ export function clearHistory(daily,requests,current,loadJobs){
   for(const run of requests.workflow_runs){
     if(run.id===current || run.event==='pull_request')continue;
     if(!['push','schedule','workflow_dispatch'].includes(run.event))return false;
-    if(run.status!=='completed'||run.conclusion!=='success')return false;
+    if(run.status!=='completed')return false;
     const jobs=jobsOf(run);
+    if(run.conclusion!=='success'){
+      if(failedBeforeHandoff(run,jobs))continue;
+      return false;
+    }
     const release=jobs.find(job=>job.steps?.some(step=>
       step.name==='Automatically select scope, validate and publish QA once' && step.conclusion==='success'));
     if(!release)continue;
