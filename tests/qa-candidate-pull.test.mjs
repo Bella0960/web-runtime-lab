@@ -201,3 +201,16 @@ test('pull resolves the candidate, requires owner approval, and skips an already
   await runCandidatePull(env, 'receipt', async () => live);
   assert.deepEqual(JSON.parse(readFileSync(env.RECEIPT_PATH)), { version: 1, candidate, baseline, sourceRun: 101, qaRun: 201, attempt: 1 });
 });
+
+test('401 identifies only the fixed credential role and never behaves like a missing ref', async () => {
+  for (const [scope, expected] of [['source', 'source'], ['controller','controller'], ['sensitive scope','unspecified']]) {
+    let calls = 0;
+    const api = createApiClient('sensitive token', async () => {
+      calls++; return {ok:false, status:401, json:async()=>{ throw new Error('must not read private body'); }};
+    }, async () => { throw new Error('must not retry failed authentication'); }, scope);
+    await assert.rejects(api('/secret-path', {missing:true}), {
+      message:'Required GitHub evidence unavailable (HTTP 401; ' + expected + ').'
+    });
+    assert.equal(calls,1);
+  }
+});

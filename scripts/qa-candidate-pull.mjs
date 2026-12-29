@@ -42,11 +42,13 @@ export function priorReleaseState(jobs, candidate) {
   return steps.some(step => step.started_at && step.conclusion !== 'skipped') ? 'uncertain' : 'clear';
 }
 
-function client(token) {
-  return createApiClient(token);
+function client(token, scope) {
+  return createApiClient(token, fetch, requestOverHttps, scope);
 }
 
-export function createApiClient(token, fetchImpl = fetch, httpsImpl = requestOverHttps) {
+export function createApiClient(token, fetchImpl = fetch, httpsImpl = requestOverHttps, scope) {
+  // Only fixed labels may reach the public runner log; never print paths, headers or bodies.
+  const label = scope === 'source' ? 'source' : scope === 'controller' ? 'controller' : 'unspecified';
   return async (path, { missing = false } = {}) => {
     const response = await requestWithFallback('https://api.github.com' + path, {
       headers: { accept: 'application/vnd.github+json', ...(token ? { authorization: 'Bearer ' + token } : {}) },
@@ -56,7 +58,7 @@ export function createApiClient(token, fetchImpl = fetch, httpsImpl = requestOve
       label: 'GitHub API'
     }, fetchImpl, httpsImpl);
     if (missing && response.status === 404) return null;
-    requireValid(response.ok, 'Required GitHub evidence unavailable (HTTP ' + response.status + ').');
+    requireValid(response.ok, 'Required GitHub evidence unavailable (HTTP ' + response.status + '; ' + label + ').');
     return response.json();
   };
 }
@@ -199,8 +201,8 @@ export async function runCandidatePull(env, mode, readLive = liveSha) {
   requireValid(owner && qaSlug === 'web-runtime-lab' && /^[\w.-]+\/[\w.-]+$/.test(sourceRepo ?? '') &&
     sourceRepo.split('/')[0].toLowerCase() === owner.toLowerCase() && sourceRepo !== env.GITHUB_REPOSITORY,
   'Invalid configured source repository.');
-  const qaApi = client(env.GH_TOKEN);
-  const sourceApi = client(env.SOURCE_READ_TOKEN);
+  const qaApi = client(env.GH_TOKEN, 'controller');
+  const sourceApi = client(env.SOURCE_READ_TOKEN, 'source');
   const qa = (path, options) => qaApi('/repos/' + env.GITHUB_REPOSITORY + path, options);
   const source = (path, options) => sourceApi('/repos/' + sourceRepo + path, options);
   const current = await readLive(env.QA_RECEIPT_URL);
