@@ -12,32 +12,40 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22.23.5'
-      - name: Build exact candidate
+      - name: Build exact candidate and check policy
         run: |
           set -euo pipefail
           git clone -q --no-checkout https://github.com/Bella0960/q7v2k9n4x6r8.git candidate
           cd candidate
-          git checkout -q --detach 2416b4c8d556cea5d3124a246e2421091dad72f8
-          test "$(git rev-parse HEAD)" = '2416b4c8d556cea5d3124a246e2421091dad72f8'
+          git checkout -q --detach e17c9adad69b460408dacf1b7fda5b49c8882bed
+          test "$(git rev-parse HEAD)" = 'e17c9adad69b460408dacf1b7fda5b49c8882bed'
           npm ci --no-audit --no-fund >/tmp/install.log 2>&1
           npm run build >/tmp/build.log 2>&1
           echo EXACT_BUILD_OK
-          node node_modules/playwright/cli.js install --with-deps chromium >/tmp/chromium.log 2>&1
-          node scripts/qa-install-webkit.mjs >/tmp/webkit.log 2>&1
-      - name: Contract and real two-engine interaction
+          failed=0
+          node --test tests/qa-release-plan.test.mjs tests/qa-surface-policy.test.mjs tests/tutorial-page-contract.test.mjs >/tmp/contracts.log 2>&1 || failed=1
+          grep -E '^not ok |^  (error|actual|expected):|^# (tests|pass|fail|cancelled|skipped|todo)' /tmp/contracts.log | cut -c1-280 || true
+          exit "$failed"
+      - name: Real Chromium switch interaction
         working-directory: candidate
         run: |
           set -euo pipefail
-          failed=0
-          node --test tests/qa-release-plan.test.mjs tests/qa-surface-policy.test.mjs tests/tutorial-page-contract.test.mjs >/tmp/contracts.log 2>&1 || failed=1
-          grep -E '^not ok |^  (error|actual|expected):|at .*tests/|^# (tests|pass|fail|cancelled|skipped|todo)' /tmp/contracts.log | cut -c1-280 || true
-          for engine in chromium webkit; do
-            if QA_SWITCH_ENGINE="$engine" node tests/qa-chat-switch-copy.browser.mjs >/tmp/switch.log 2>&1; then
-              echo "SWITCH_REAL_OK $engine"
-            else
-              echo "SWITCH_REAL_FAILED $engine"
-              grep -E 'AssertionError|TimeoutError|locator\.|waiting for |at .*tests/|Expected|actual:|expected:|^FAIL|^Error:|^TypeError' /tmp/switch.log | cut -c1-300 | head -20 || true
-              failed=1
-            fi
-          done
-          exit "$failed"
+          echo CHROMIUM_INSTALL_START
+          node node_modules/playwright/cli.js install --with-deps chromium >/tmp/chromium.log 2>&1 || { echo CHROMIUM_INSTALL_FAILED; exit 1; }
+          echo CHROMIUM_INSTALL_OK
+          status=0
+          QA_SWITCH_ENGINE=chromium node tests/qa-chat-switch-copy.browser.test.mjs >/tmp/switch.log 2>&1 || status=1
+          grep -E 'SWITCH_COPY_OK|AssertionError|TimeoutError|locator\.|at .*tests/|Expected|actual:|expected:|^Error:|^TypeError' /tmp/switch.log | cut -c1-250 | head -20 || true
+          exit "$status"
+      - name: Real WebKit switch interaction
+        if: always() && !cancelled()
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          echo WEBKIT_INSTALL_START
+          node scripts/qa-install-webkit.mjs >/tmp/webkit.log 2>&1 || { grep -E '^QA_WEBKIT_(PROVISION|INSTALL_ATTEMPT):' /tmp/webkit.log || true; echo WEBKIT_INSTALL_FAILED; exit 1; }
+          echo WEBKIT_INSTALL_OK
+          status=0
+          QA_SWITCH_ENGINE=webkit node tests/qa-chat-switch-copy.browser.test.mjs >/tmp/switch.log 2>&1 || status=1
+          grep -E 'SWITCH_COPY_OK|AssertionError|TimeoutError|locator\.|at .*tests/|Expected|actual:|expected:|^Error:|^TypeError' /tmp/switch.log | cut -c1-250 | head -20 || true
+          exit "$status"
