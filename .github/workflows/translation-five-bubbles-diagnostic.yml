@@ -16,9 +16,9 @@ jobs:
         run: |
           set -euo pipefail
           git clone --no-checkout https://github.com/Bella0960/q7v2k9n4x6r8.git candidate
-          git -C candidate checkout --detach 4c653d312ffb79686e45367ebce7a050b144ddcc
+          git -C candidate checkout --detach 0f7eb1892858d4dbc84a203ef3a4bbf53737262b
           cd candidate
-          test "$(git rev-parse HEAD)" = "4c653d312ffb79686e45367ebce7a050b144ddcc"
+          test "$(git rev-parse HEAD)" = "0f7eb1892858d4dbc84a203ef3a4bbf53737262b"
           npm ci >/tmp/install.log 2>&1
           npm run build >/tmp/build.log 2>&1
           echo EXACT_BUILD_OK
@@ -31,23 +31,8 @@ jobs:
       - name: Five incoming bubbles and mixed Mandarin, no live model
         working-directory: candidate
         run: |
-          python - <<'PY'
-          from pathlib import Path
-          p=Path('tests/r21-five-bubble-dialect.browser.test.mjs')
-          s=p.read_text()
-          key="defaultTextSnow:false,characters:"
-          assert s.count(key)==1
-          s=s.replace(key,"defaultTextSnow:false,onRequest:async({route,body,requests})=>{if(requests.length<=11)return false;console.log('EXTRA_REQUEST '+engine+' '+JSON.stringify({number:requests.length,stream:body.stream,translation:String(body.messages?.[0]?.content||'').includes('翻译引擎'),last:String(body.messages?.at(-1)?.content||'').slice(0,100)}));await route.fulfill({status:503,headers:{'Access-Control-Allow-Origin':'*','Content-Type':'application/json'},body:JSON.stringify({error:{message:'Unexpected synthetic request after eleven'}})});return true;},characters:")
-          key="    await page.reload();"
-          assert s.count(key)==1
-          s=s.replace(key,"    console.log('BEFORE_RELOAD '+engine+' '+requests.length);\n"+key+"\n    console.log('AFTER_RELOAD '+engine+' '+requests.length);")
-          key="    assert.equal(requests.length,11);"
-          assert s.count(key)==1
-          s=s.replace(key,"    console.log('RELOAD_DIAGNOSTIC '+engine+' '+JSON.stringify({requests:requests.length,boxes:await page.locator('#chatStream .r13-trans-box').count(),history:await page.evaluate(()=>JSON.parse(localStorage.chat_history_A||'[]').filter(m=>m.translation).length)}));\n"+key)
-          p.write_text(s)
-          PY
           set +e
-          node --test --test-concurrency=1 tests/r21-five-bubble-dialect.browser.test.mjs tests/r21-cantonese-translation.browser.test.mjs >/tmp/result.log 2>&1
+          node --test --test-concurrency=1 tests/r21-five-bubble-dialect.browser.test.mjs tests/r21-cantonese-translation.browser.test.mjs tests/r21-stop-live.browser.mjs >/tmp/result.log 2>&1
           status=$?
-          grep -E 'MULTI_BUBBLE_OK|RELOAD_OK|SYNTHETIC_COVERAGE|RELOAD_DIAGNOSTIC|EXTRA_REQUEST|BEFORE_RELOAD|AFTER_RELOAD|^  (error|actual|expected|operator|code):|^# (tests|pass|fail)|^not ok |AssertionError|TimeoutError|at .*:[0-9]+:[0-9]+' /tmp/result.log | cut -c1-250 || true
+          grep -E 'MULTI_BUBBLE_OK|RELOAD_OK|RECOVERY_OK|SYNTHETIC_COVERAGE|RELOAD_DIAGNOSTIC|EXTRA_REQUEST|BEFORE_RELOAD|AFTER_RELOAD|^  (error|actual|expected|operator|code):|^# (tests|pass|fail)|^not ok |AssertionError|TimeoutError|at .*:[0-9]+:[0-9]+' /tmp/result.log | cut -c1-250 || true
           exit "$status"
