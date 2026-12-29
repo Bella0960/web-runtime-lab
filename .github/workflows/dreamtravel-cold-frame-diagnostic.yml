@@ -1,17 +1,13 @@
-name: Isolated lifecycle test acceleration and flaky regression reproduction
+name: Isolated confirmed bulletin regression
 on:
   push:
     branches: [diagnostic/dreamtravel-675]
 permissions:
   contents: read
 jobs:
-  lifecycle:
+  notices:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        engine: [chromium, webkit]
+    timeout-minutes: 25
     steps:
       - uses: actions/setup-node@v4
         with:
@@ -19,71 +15,13 @@ jobs:
       - name: Build exact candidate
         run: |
           git clone --no-checkout https://github.com/Bella0960/q7v2k9n4x6r8.git candidate
-          git -C candidate fetch --no-tags origin 5270a733d3103e8fac69c4289fe8028552e65f7e
-          git -C candidate checkout --detach 5270a733d3103e8fac69c4289fe8028552e65f7e
+          git -C candidate fetch --no-tags origin e2a9a53bbcd5d56f7c24aa3dc4900bfa41c4b331
+          git -C candidate checkout --detach e2a9a53bbcd5d56f7c24aa3dc4900bfa41c4b331
           cd candidate
           npm ci
           npm run build
-          npx playwright install --with-deps ${{ matrix.engine }}
-      - name: Compare real timing and exact-duration virtual timer checks without changing assertions
-        working-directory: candidate
-        env:
-          ENGINE: ${{ matrix.engine }}
-        run: |
-          set -e
-          f=tests/live-hidden-lifecycle.browser.mjs
-          cp "$f" /tmp/old-live
-          start=$(date +%s%3N); node "$f"; end=$(date +%s%3N); echo "BASELINE_REAL $ENGINE $((end-start))ms"
-          python - <<'PY'
-          from pathlib import Path
-          p=Path('tests/live-hidden-lifecycle.browser.mjs');s=p.read_text()
-          old="const p=await ctx.newPage();await p.goto("
-          assert s.count(old)==1
-          s=s.replace(old,"const p=await ctx.newPage();await p.clock.install();await p.goto(")
-          # Keep the initial 7.4s active and 7.8s hidden tests real. Preserve
-          # every original duration for the simulated repeated resume/pagehide/pageshow tests.
-          for old,new in [
-             ("await p.waitForTimeout(7400);const resume","await p.clock.runFor(7400);const resume"),
-             ("await p.waitForTimeout(3900);const left","await p.clock.runFor(3900);const left"),
-             ("await p.waitForTimeout(3800);const again","await p.clock.runFor(3800);const again")]:
-              assert s.count(old)==1
-              s=s.replace(old,new)
-          p.write_text(s)
-          PY
-          start=$(date +%s%3N); node "$f"; end=$(date +%s%3N); echo "CANDIDATE_VIRTUAL $ENGINE $((end-start))ms"
-          # Negative-control mutation: suppress pagehide dispatch in the fixture,
-          # while retaining the check of zero writes and paused animations.
-          python - <<'PY'
-          from pathlib import Path
-          p=Path('tests/live-hidden-lifecycle.browser.mjs');s=p.read_text()
-          old="window.dispatchEvent(new Event('pagehide'));"
-          assert s.count(old)==1
-          p.write_text(s.replace(old,"/* injected omitted pagehide only */"))
-          PY
-          set +e; node "$f" >/tmp/live-negative.log 2>&1; status=$?; set -e
-          tail -12 /tmp/live-negative.log
-          test "$status" -ne 0
-          echo "NEGATIVE_REJECTED $ENGINE $status"
-          cp /tmp/old-live "$f"
-          git diff --exit-code -- "$f"
-  bubble:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: Build exact candidate
-        run: |
-          git clone --no-checkout https://github.com/Bella0960/q7v2k9n4x6r8.git candidate
-          git -C candidate fetch --no-tags origin 5270a733d3103e8fac69c4289fe8028552e65f7e
-          git -C candidate checkout --detach 5270a733d3103e8fac69c4289fe8028552e65f7e
-          cd candidate
-          npm ci
-          npm run build
-          npx playwright install --with-deps webkit
-      - name: Reproduce original WebKit bubble layer test without edits
+          npx playwright install --with-deps chromium webkit
+      - name: Original tutorial browser suites and source contracts
         working-directory: candidate
         run: |
-          ENGINE=webkit node tests/bubble-layers.browser.mjs
-          ENGINE=webkit node tests/bubble-layers.browser.mjs
+          node --test --test-concurrency=1 tests/tutorial-page-contract.test.mjs tests/tutorial-dated-playbook.browser.test.mjs tests/tutorial-public-notices.browser.test.mjs
