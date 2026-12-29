@@ -1,3 +1,4 @@
+import {liveSha} from './qa-candidate-pull.mjs';
 import {execFileSync} from 'node:child_process';
 
 // Keep approval of both executable policy blobs on the controller side.
@@ -25,12 +26,7 @@ export function trustedScope(base, head, git) {
 export async function allowScope(cwd, url, force) {
   if (force || !url) return false;
   try {
-    const endpoint=new URL(url);
-    if(endpoint.protocol!=='https:' || endpoint.username || endpoint.password) return false;
-    endpoint.searchParams.set('baseline',String(Date.now()));
-    const response=await fetch(endpoint,{redirect:'error',cache:'no-store',signal:AbortSignal.timeout(10000)});
-    if (!response.ok) return false;
-    const {sourceCommit}=await response.json();
+    const sourceCommit=await liveSha(url);
     const git=(...args)=>execFileSync('git',args,{cwd,encoding:'utf8',stdio:'pipe',timeout:15000});
     return trustedScope(sourceCommit,git('rev-parse','HEAD').trim(),git);
   } catch { return false; }

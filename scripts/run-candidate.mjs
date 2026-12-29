@@ -43,6 +43,12 @@ const scoped = await allowScope(source,environment.QA_RECEIPT_URL,environment.QA
 environment.QA_TRUSTED_SCOPE = scoped ? '1' : '0';
 environment.QA_REQUIRE_FULL = scoped ? '0' : '1';
 const progressRows=[];
+const stageRows=[];
+const started=performance.now();
+let plan='unknown';
+// Historical P90 in milliseconds, release pushes 466–504 (19 completed
+// gate 49 timings, 20 for the other gates). Never used for timeouts.
+const priorP90={1:4504,13:45099,20:53597,38:33859,48:133798,49:2356510};
 const args = [script];
 // Run the complete diagnostic sweep only for non-deploy validation.
 // Release remains strict fail-fast with all existing deployment guards.
@@ -95,13 +101,33 @@ try {
       stdio: ['ignore', descriptor, descriptor, 'pipe']
     });
     const gateProgress = createSealedGateProgress({stopOnFail:mode==='release'});
-    let lastGate = null;
+    let lastGate = null, gateStart=0, nextReport=0, lastWrite=0, warned=false;
+    function heartbeat() {
+      if(lastGate?.status!=='start')return;
+      const now=performance.now();
+      if(now<nextReport)return;
+      nextReport=now+60000;
+      const elapsed=now-gateStart;
+      const p90=lastGate.total===51 && priorP90[lastGate.number];
+      console.log('QA gate '+lastGate.number+'/'+lastGate.total+' elapsed '+Math.floor(elapsed/1000)+'s, total '+Math.floor((now-started)/1000)+'s'+
+        (p90?', historical P90 '+Math.ceil(p90/1000)+'s':''));
+      if(!warned && (now-lastWrite>180000 || (p90 && elapsed>p90))){
+        console.warn('::warning::QA gate '+lastGate.number+(now-lastWrite>180000?' has emitted no output for 180 seconds':' exceeded historical P90'));
+        warned=true;
+      }
+    }
     child.stdio?.[3]?.on('data', chunk=>{
       try {
         for(const r of gateProgress(chunk.toString('utf8'))) {
           lastGate=r;
           if(r.status!=='start') progressRows.push(r);
-          if(r.elapsedMs>2356510 && r.number===49) console.warn('::warning::Gate 49 exceeded historical P90');
+          if(r.status==='start'){
+            gateStart=lastWrite=performance.now();
+            nextReport=gateStart+60000;
+            warned=false;
+          } else if(!warned && r.total===51 && r.elapsedMs>priorP90[r.number]){
+            console.warn('::warning::QA gate '+r.number+' exceeded historical P90');
+          }
           console.log('SEALED_QA_GATE:'+r.number+'/'+r.total+':'+r.status+':'+r.elapsedMs+'ms');
         }
       } catch (_) { /* telemetry must never affect release safety */ }
@@ -119,15 +145,22 @@ try {
     const progress = () => {
       try {
         const size = statSync(outputPath).size;
+        if(size>offset)lastWrite=performance.now();
+        heartbeat();
         while (offset < size) {
           const data = Buffer.alloc(Math.min(size - offset, 65536));
           const count = readSync(reader, data, 0, data.length, offset);
           if (!count) break;
           offset += count;
           const input = carry + data.subarray(0, count).toString('utf8');
+          if(plan==='unknown'){
+            const detected=input.match(/^QA_TEST_PLAN:(standard|presentation|module)\r?\n/m);
+            if(detected){plan=detected[1];console.log('QA plan '+plan);}
+          }
           for (let i = stage + 1; i < stages.length; i++) {
             if (stages[i][1].test(input)) {
               stage = i;
+              stageRows.push([stages[i][0],((performance.now()-started)/1000).toFixed(1)]);
               console.log('SEALED_QA_STAGE:' + stages[i][0]);
             }
           }
@@ -287,8 +320,11 @@ try {
 } finally {
   if(process.env.GITHUB_STEP_SUMMARY && progressRows.length) {
     try {
-      const lines=['## QA '+mode,'Gate | Result | Seconds','---|---|---',
-        ...progressRows.map(r=>[r.number+'/'+r.total,r.status,(r.elapsedMs/1000).toFixed(3)].join(' | '))];
+      const lines=['## QA '+mode+' / '+plan,
+        'Stage | Seconds since validation started (sampled)','---|---',
+        ...stageRows.map(row=>row.join(' | ')),'',
+        'Gate | Result | Seconds | Historical P90 (s)','---|---|---|---',
+        ...progressRows.map(r=>[r.number+'/'+r.total,r.status,(r.elapsedMs/1000).toFixed(3),r.total===51&&priorP90[r.number]?priorP90[r.number]/1000:'—'].join(' | '))];
       appendFileSync(process.env.GITHUB_STEP_SUMMARY,lines.join('\n')+'\n');
     } catch { console.warn('::warning::QA timing summary unavailable'); }
   }
