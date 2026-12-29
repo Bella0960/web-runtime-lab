@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [baseline, offscreen-filter-probe]
+        variant: [baseline, content-skip-probe]
         repeat: [1, 2]
     steps:
       - uses: actions/setup-node@v4
@@ -33,13 +33,13 @@ jobs:
         env:
           PROBE: ${{ matrix.variant }}
         run: |
-          if [ "$PROBE" = offscreen-filter-probe ]; then
+          if [ "$PROBE" = content-skip-probe ]; then
             python - <<'PY'
           from pathlib import Path
           p=Path('dist/travel/dream-travel.html')
           s=p.read_text()
           assert s.count('</head>')==1
-          p.write_text(s.replace('</head>', '<style>.destination-grid .art-scene{filter:none!important}</style></head>'))
+          p.write_text(s.replace('</head>', '<style>.destination-grid .card-art{content-visibility:auto;contain-intrinsic-block-size:auto 145px}.destination-grid .destination-card:nth-child(4n+1) .card-art{contain-intrinsic-block-size:auto 166px}.destination-grid .destination-card:nth-child(4n+2) .card-art{contain-intrinsic-block-size:auto 128px}.destination-grid .destination-card:nth-child(4n+3) .card-art{contain-intrinsic-block-size:auto 135px}.destination-grid .destination-card:nth-child(4n+4) .card-art{contain-intrinsic-block-size:auto 174px}</style></head>'))
           PY
           fi
       - name: Record cold ready and frame timestamps without external requests
@@ -74,4 +74,4 @@ jobs:
             ENGINE=webkit N=5 node perf/site-navigation.mjs > "/tmp/dream-frame-$i.log" 2>&1 || true
             grep -E 'dreamtravel|site-nav webkit' "/tmp/dream-frame-$i.log" | tail -18 || true
           done
-          echo 'Diagnostic only: offscreen filter suppression in built files is an ablation, not a product patch. No external calls or deployment.'
+          echo 'Diagnostic only: offscreen content skipping in built files is an experiment, not a product patch. No external calls or deployment.'
