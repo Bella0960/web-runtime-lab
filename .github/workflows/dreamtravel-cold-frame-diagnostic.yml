@@ -1,4 +1,4 @@
-name: Isolated uploaded font and global size check
+name: Isolated final font catalog and global size regressions
 on:
   push:
     branches: [diagnostic/dreamtravel-675]
@@ -7,21 +7,30 @@ permissions:
 jobs:
   font:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Build exact candidate
+      - name: Build exact candidate and unmodified visual baseline
         run: |
           git clone --no-checkout https://github.com/Bella0960/q7v2k9n4x6r8.git candidate
-          git -C candidate fetch --no-tags origin fc93587109c8fae98c5a6004bd33fc72ccdaa99a
-          git -C candidate checkout --detach fc93587109c8fae98c5a6004bd33fc72ccdaa99a
+          git -C candidate fetch --no-tags origin e97319097e8288859bbe42d96df04a99e8585c16 1d295d3c16754c592e6ade858fb2d96f74dbc6ff
+          git -C candidate checkout --detach 1d295d3c16754c592e6ade858fb2d96f74dbc6ff
           cd candidate
           npm ci
           npm run build
-          npx playwright install --with-deps chromium
-      - name: Real two-font upload and cross-app size tests
+          mv dist /tmp/font-baseline-dist
+          git checkout --detach e97319097e8288859bbe42d96df04a99e8585c16
+          npm run build
+          npx playwright install --with-deps chromium webkit
+      - name: Actual font library and original font regressions
         working-directory: candidate
         run: |
           ENGINE=chromium node tests/uploaded-font-library.browser.mjs
+          ENGINE=chromium node tests/font-save-reload.browser.mjs
+          ENGINE=chromium node tests/font-global-navigation.browser.mjs
+          ENGINE=chromium node tests/font-import-safety.browser.mjs
+          ENGINE=chromium node tests/settings-font-editor-placement.browser.mjs
+          ENGINE=chromium FONT_BASELINE_DIST=/tmp/font-baseline-dist node tests/font-library-default-visual.browser.mjs
+          node --test --test-concurrency=1 tests/font-size-tabs.browser.test.mjs tests/font-global-coverage.test.mjs tests/font-runtime-performance.test.mjs tests/reading-paper-local-font.browser.test.mjs tests/workbench-font-restore.browser.test.mjs tests/store-font-lifecycle.test.mjs tests/theme-package-font.test.mjs
