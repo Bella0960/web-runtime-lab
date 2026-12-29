@@ -277,3 +277,16 @@ test('a no-op, verify, partial history or unresolved background regression never
   assert.throws(()=>check(page()),/Incomplete/);
   assert.equal(check({total_count:2,workflow_runs:[]}),false);
 });
+
+test('WebKit progress is numeric, monotonic and never invents a cache result',async()=>{
+  const {webkitPhases}=await import('../scripts/qa-scope.mjs');
+  const out=[],observe=webkitPhases(value=>out.push(value));
+  observe('Installing dependencies...',1200);
+  observe('Installing dependencies...',1400);
+  observe('Downloading WebKit from private',20000);
+  observe('WebKit v1 downloaded to private',24000);
+  assert.deepEqual(out,['QA_WEBKIT_PHASE:dependencies:1200ms','QA_WEBKIT_PHASE:download:20000ms','QA_WEBKIT_PHASE:downloaded:24000ms']);
+  const empty=[];
+  webkitPhases(v=>empty.push(v))('other',4000);
+  assert.deepEqual(empty,[]);
+});

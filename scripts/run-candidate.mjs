@@ -1,5 +1,5 @@
 // Execute an isolated, credential-scoped validation without exposing source logs.
-import {allowScope,timingReader} from './qa-scope.mjs';
+import {allowScope,timingReader,webkitPhases} from './qa-scope.mjs';
 import {appendFileSync} from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, readSync, statSync, openSync, closeSync, unlinkSync, realpathSync } from 'node:fs';
@@ -45,9 +45,15 @@ environment.QA_REQUIRE_FULL = scoped ? '0' : '1';
 const knownTests=new Set();
 const inventory=spawnSync('git',['ls-files','-z','--','tests'],{cwd:source,encoding:'utf8'});
 if(inventory.status===0)for(const path of inventory.stdout.split('\0')){
-  if(path.endsWith('.test.mjs'))knownTests.add(createHash('sha256').update(path).digest('hex').slice(0,16));
+  if(/\.test\.[cm]?js$/.test(path))knownTests.add(createHash('sha256').update(path).digest('hex').slice(0,16));
 }
-const timings=timingReader(knownTests,line=>console.log(line));
+const counts={FILE:0,CASE:0};
+const timings=timingReader(knownTests,line=>{
+  const kind=line.split(':')[1];
+  if(Object.hasOwn(counts,kind))counts[kind]++;
+  console.log(line);
+});
+const installPhase=webkitPhases(line=>console.log(line));
 const progressRows=[];
 const stageRows=[];
 const started=performance.now();
@@ -161,6 +167,8 @@ try {
           const chunk=data.subarray(0,count).toString('utf8');
           timings(chunk);
           const input = carry + chunk;
+          if(lastGate?.status==='start' && lastGate.total===51 && lastGate.number===38)
+            installPhase(input,performance.now()-gateStart);
           if(plan==='unknown'){
             const detected=input.match(/^QA_TEST_PLAN:(standard|presentation|module)\r?\n/m);
             if(detected){plan=detected[1];console.log('QA plan '+plan);}
@@ -333,6 +341,10 @@ try {
         ...stageRows.map(row=>row.join(' | ')),'',
         'Gate | Result | Seconds | Historical P90 (s)','---|---|---|---',
         ...progressRows.map(r=>[r.number+'/'+r.total,r.status,(r.elapsedMs/1000).toFixed(3),r.total===51&&priorP90[r.number]?priorP90[r.number]/1000:'—'].join(' | '))];
+      if(counts.FILE){
+        lines.push('', 'Observed file timings: '+counts.FILE+' / '+knownTests.size+' tracked test files. Ranked case observations: '+counts.CASE+'.');
+        if(counts.FILE!==knownTests.size)lines.push('Timing coverage differs from tracked inventory. Check discovery and reporter output.');
+      }
       appendFileSync(process.env.GITHUB_STEP_SUMMARY,lines.join('\n')+'\n');
     } catch { console.warn('::warning::QA timing summary unavailable'); }
   }
