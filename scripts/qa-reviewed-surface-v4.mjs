@@ -3,7 +3,7 @@ import {pairedGuideDelta} from './qa-guide-pair-review.mjs';
 import {exactTakeoutEdit} from './qa-takeout-review.mjs';
 // First release of this exact execution policy goes through full checks.
 // Later vetted small diffs must descend from that reviewed deployed baseline.
-export const reviewedSurfaceBase='e17c9adad69b460408dacf1b7fda5b49c8882bed';
+export const reviewedSurfaceBase='c0d70d8d291872aa3fdd75bb1a9406da5fb0e9dd';
 export const reviewedSurfacePlan='b3eebd9722e2ca803af5f3b8a52b0dd67759fcfc';
 const common=[
   "scripts/qa-direct-release.mjs",
@@ -180,7 +180,7 @@ export function trustedGuideSurface(base,head,git){
   if(!pairedGuideDelta(git('show',base+':tutorial/tutorial.js'),git('show',head+':tutorial/tutorial.js')))return false;
   const paths=[...evidence].sort(),expected=verifiedRows(git,reviewedSurfaceBase,paths);
   if(!expected||![base,head].every(r=>verifiedRows(git,r,paths)===expected))return false;
-  if(business.includes('wallet/takeout.html'))return business.length===1&&exactTakeoutEdit(base,head,git,'040000 tree 84b3e3249bad9933d4817094e8ab380e694e656a');
+  if(business.includes('wallet/takeout.html'))return business.length===1&&exactTakeoutEdit(base,head,git,'040000 tree bb2035a3c39e9e21cb02902b33e7cb13c69f9f2d');
   // The reviewed product still classifies the exact before/after code. This
   // only makes that classifier available; arbitrary JS or global CSS stays full.
   return true;
