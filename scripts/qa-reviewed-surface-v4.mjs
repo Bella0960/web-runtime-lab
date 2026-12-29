@@ -5,6 +5,17 @@ import {exactTakeoutEdit} from './qa-takeout-review.mjs';
 // Later vetted small diffs must descend from that reviewed deployed baseline.
 export const reviewedSurfaceBase='c0d70d8d291872aa3fdd75bb1a9406da5fb0e9dd';
 export const reviewedSurfacePlan='b3eebd9722e2ca803af5f3b8a52b0dd67759fcfc';
+// This reviewed pair adds only the file-ticket route and its regression.
+// Both blobs must already exist on the live base. Never grant a fast path
+// to changes introducing the classifier, its tests, or their dependencies.
+export const fileTicketPlan='f1d9bb17bb5194e260af0b0c9419eb7ea1730d3b';
+const fileTicketTest='bec0748fd9300cdcf2fe12d42291c05f81810896';
+const planPath='scripts/qa-release-plan.mjs';
+const testPath='tests/chat-file-label.browser.mjs';
+const r21='chat/v21/r21.html';
+function pinned(git,rev,path,id){
+  return git('ls-tree',rev,'--',path)==='100644 blob '+id+'\t'+path+'\n';
+}
 const common=[
   "scripts/qa-direct-release.mjs",
   "scripts/qa-release-plan.mjs",
@@ -158,11 +169,17 @@ function verifiedRows(git,rev,paths){
   }
   return rows.sort().join('\n');
 }
-export function trustedGuideSurface(base,head,git){
+export function trustedGuideSurface(base,head,git,withFilePlan=false){
   git('merge-base','--is-ancestor',reviewedSurfaceBase,base);
   const raw=git('diff','--no-renames','--name-status','-z',base,head).split('\0');
   if(raw.pop()!==''||!raw.length||raw.length>8||raw.length%2)return false;
   const changed=[],business=[],evidence=new Set(common);
+  if(withFilePlan){
+    if(![base,head].every(r=>pinned(git,r,planPath,fileTicketPlan)&&pinned(git,r,testPath,fileTicketTest)))return false;
+    // The original reviewed base has the prior policy. Compare all other
+    // common rows to that base and check the replacement policy above.
+    evidence.delete(planPath);
+  }
   for(let i=0;i<raw.length;i+=2){
     const p=raw[i+1];if(raw[i]!=='M'||changed.includes(p))return false;
     changed.push(p);
@@ -176,7 +193,19 @@ export function trustedGuideSurface(base,head,git){
   }
   // The PR tutorial requirement must not be treated as a way to ship code.
   if(!business.length||business.length>3||!changed.includes('tutorial/tutorial.js'))return false;
-  if(business.includes('chat/v21/r21.html') && (business.length!==1||!exactComposerGap(base,head,git)))return false;
+  if(business.includes(r21)){
+    if(business.length!==1)return false;
+    const ticket=withFilePlan &&
+      pinned(git,base,r21,'51d3e31292416e25d313af09c971eb77006f9cfd') &&
+      pinned(git,head,r21,'899873bb68f962095118c136093528ba6697a88a');
+    if(ticket){
+      for(const path of [
+        'tests/chat-image-reload.browser.test.mjs','tests/group-file-archive.browser.mjs',
+        'shared/js/chat-v21-bridge.js','shared/js/chat-v21-chat-runtime.js',
+        'shared/js/chat-v21-p0.js','scripts/transpile-chrome61.mjs'
+      ])evidence.add(path);
+    }else if(!exactComposerGap(base,head,git))return false;
+  }
   if(!pairedGuideDelta(git('show',base+':tutorial/tutorial.js'),git('show',head+':tutorial/tutorial.js')))return false;
   const paths=[...evidence].sort(),expected=verifiedRows(git,reviewedSurfaceBase,paths);
   if(!expected||![base,head].every(r=>verifiedRows(git,r,paths)===expected))return false;
