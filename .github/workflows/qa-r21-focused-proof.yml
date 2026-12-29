@@ -17,8 +17,8 @@ jobs:
           set -euo pipefail
           git clone -q --no-checkout https://github.com/Bella0960/q7v2k9n4x6r8.git candidate
           cd candidate
-          git checkout -q --detach c7ef357f448f2cca8320f4d736fc88059e26ec56
-          test "$(git rev-parse HEAD)" = 'c7ef357f448f2cca8320f4d736fc88059e26ec56'
+          git checkout -q --detach 9399f3986d001180307a69287aedef5e58242bf4
+          test "$(git rev-parse HEAD)" = '9399f3986d001180307a69287aedef5e58242bf4'
           npm ci --no-audit --no-fund >/tmp/inst.log 2>&1
           npm run build >/tmp/build.log 2>&1
           npx playwright install --with-deps chromium webkit >/tmp/browser.log 2>&1
@@ -26,15 +26,17 @@ jobs:
         working-directory: candidate
         run: |
           set -euo pipefail
-          for test in chat-r21-detail date-viewport-keyboard r21-call-persona; do
+          failed=0
+          for test in takeout-add-button.browser.mjs theme-studio-browser.mjs; do
             for engine in chromium webkit; do
               start=$SECONDS
-              if ENGINE="$engine" DETAIL_PROBE_ENGINE="$engine" node tests/$test.browser.mjs >/tmp/proof.log 2>&1; then
+              if ENGINE="$engine" STUDIO_PROBE_ENGINE="$engine" TAKEOUT_PROBE_ENGINE="$engine" node tests/$test >/tmp/proof.log 2>&1; then
                 echo "PROOF_OK $test $engine $((SECONDS-start))s"
               else
                 echo "PROOF_FAILED $test $engine"
-                grep -E 'Error:|AssertionError|TimeoutError|locator\.|waiting for |at .*tests/|Expected|actual:|expected:' /tmp/proof.log | cut -c1-320 | head -22 || true
-                exit 1
+                grep -E 'AssertionError|TimeoutError|locator\.|waiting for |at .*tests/|Expected|actual:|expected:|^FAIL|^Error:|^TypeError' /tmp/proof.log | cut -c1-320 | head -20 || true
+                failed=1
               fi
             done
           done
+          exit "$failed"
