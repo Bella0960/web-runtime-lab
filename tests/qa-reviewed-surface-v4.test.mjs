@@ -48,3 +48,18 @@ test('a guide is neither a release by itself nor a way to pass unreviewed change
     assert.equal(fixture(x).ok,false);
   }
 });
+
+test('old Moments aliases never qualify; the common document needs its own screen-specific proof',async()=>{
+  const {redirectAlias,exactComposerGap}=await import('../scripts/qa-r21-surface-proof.mjs');
+  for(const alias of ['chat/moments/moments.html','chat/moments/my-moments.html']){
+    assert.equal(redirectAlias(alias),true);
+    assert.equal(fixture({diff:[alias,tutorial]}).ok,false);
+  }
+  const file='chat/v21/r21.html',before="<script>demo()</script><style>\n/* Consolidation: approved composer controls, neutral focus and bounded dialogs. */\n#p-chat .composer-row{gap:12px}\n#p-chat #messageInput{min-width:0;width:0;flex:1 1 0}\n#p-moments .post{gap:12px}\n</style>";
+  const check=(old,next,canonical=before)=>exactComposerGap(base,head,(cmd,...args)=>cmd==='cat-file'?canonical:args[0]===base+':'+file?old:next);
+  const gap=before.replace('row{gap:12px','row{gap:14px');
+  assert.equal(check(before,gap),true);assert.equal(check(gap,before),true);
+  for(const edited of [before,before.replace('post{gap:12','post{gap:14'),gap+' ',gap.replace('demo()','different()'),gap.replace('14px','50px')])
+    assert.equal(check(before,edited),false);
+  assert.equal(check(before+' ',gap+' '),false);
+});

@@ -228,7 +228,7 @@ test('regression history can only raise release risk and never grants deployment
 test('second policy permits reviewed adjacent pages only with identical pinned policy and regular files',async()=>{
   const {trustedScope}=await import('../scripts/qa-scope.mjs');
   const head='b'.repeat(40);
-  let diff='M\0chat/v21/r21.html\0M\0chat/v21/home.html\0';
+  let diff='M\0chat/chat/chat-search.html\0M\0chat/v21/home.html\0';
   const ids={'scripts/qa-direct-release.mjs':'cd7abe00ed7c1a03f58eff75e40d177721194c69',
     'scripts/qa-release-plan.mjs':'14faf233c141133a9c4cdf88f8b39a2bebe691db',
     'scripts/qa-timings.mjs':'4ffd439d0466dba43fd361e342167a7ad54d8c03'};
@@ -239,6 +239,9 @@ test('second policy permits reviewed adjacent pages only with identical pinned p
     if(cmd==='ls-tree')return (ids[path]?'100644':mode)+' blob '+(ids[path]||sha)+'\t'+path+'\n';
   };
   assert.equal(trustedScope(sha,head,git),true);
+  const adjacent=diff;
+  diff='M\0chat/v21/r21.html\0M\0chat/v21/home.html\0';assert.equal(trustedScope(sha,head,git),false);
+  diff=adjacent;
   mode='120000';assert.equal(trustedScope(sha,head,git),false);
   mode='100644';diff+='M\0shared/js/runtime.js\0';assert.equal(trustedScope(sha,head,git),false);
   for(const path of ['wallet/takeout.html','chat/date/date.html','chat/call/voice-call.html','chat/call/video-call.html','theme-studio/workbench.html']){

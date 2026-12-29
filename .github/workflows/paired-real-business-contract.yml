@@ -17,7 +17,7 @@ jobs:
         run: |
           set -euo pipefail
           git init -q controller
-          git -C controller fetch --quiet --depth=1 https://github.com/Bella0960/web-runtime-lab.git 3420029caa2cff731c28b9123035ea33a0dc1cb2
+          git -C controller fetch --quiet --depth=1 https://github.com/Bella0960/web-runtime-lab.git c9ff2da255ec46d047b50a3a215ba47aa6d2c636
           git -C controller checkout -q --detach FETCH_HEAD
           (cd controller && npm run build >/tmp/build.log 2>&1 && npm run check:public && node --test tests/*.test.mjs >/tmp/control.log 2>&1) || { grep -E '^not ok|^  error|^  actual|^  expected|at .*tests/' /tmp/control.log | cut -c1-160 | head -18 || true; exit 1; }
           grep -E '^# (tests|pass|fail|skipped)' /tmp/control.log
@@ -42,4 +42,25 @@ jobs:
           assert.equal(trustedScope(head,current,git),false);
           assert.equal(trustedScope(head,head,git),false);
           console.log('REAL_BUSINESS_POLICY_OK exact=true mode=presentation related=3 core-change=full reverse=refused duplicate=refused');
+          const realGuide=git('show',head+':tutorial/tutorial.js'),r21='chat/v21/r21.html';
+          const source=git('show',current+':'+r21);
+          const temp=(file,body)=>{
+            const env={...process.env,GIT_AUTHOR_NAME:'temporary contract',GIT_COMMITTER_NAME:'temporary contract',GIT_AUTHOR_EMAIL:'fixture@example.invalid',GIT_COMMITTER_EMAIL:'fixture@example.invalid',GIT_INDEX_FILE:process.env.RUNNER_TEMP+'/isolated-qa-index'};
+            const g=(args,input)=>execFileSync('git',args,{input,encoding:'utf8',env,stdio:['pipe','pipe','pipe']}).trim();
+            g(['read-tree',current]);
+            for(const [p,v] of [[file,body],['tutorial/tutorial.js',realGuide]]){
+              const blob=g(['hash-object','-w','--stdin'],v);g(['update-index','--add','--cacheinfo','100644,'+blob+','+p]);
+            }
+            return g(['commit-tree',g(['write-tree']),'-p',current,'-m','temporary controller contract']);
+          };
+          const exact=source.replace('#p-chat .composer-row{gap:12px}','#p-chat .composer-row{gap:14px}');
+          assert.notEqual(exact,source);
+          const good=temp(r21,exact);assert.equal(trustedScope(current,good,git),true);
+          assert.equal(getReleasePlan(current,good).mode,'presentation');
+          const moments=source.replace('id="p-moments"','id="p-moments" data-test-only="1"');assert.notEqual(moments,source);
+          assert.equal(trustedScope(current,temp(r21,moments),git),false);
+          assert.equal(trustedScope(current,temp(r21,exact.replace('id="p-moments"','id="p-moments" data-test-only="1"')),git),false);
+          for(const alias of ['chat/moments/moments.html','chat/moments/my-moments.html'])
+            assert.equal(trustedScope(current,temp(alias,git('show',current+':'+alias)+'\n'),git),false);
+          console.log('REAL_SURFACE_IDENTITY_OK composer=exact-local-gap other-r21=full moments=full mixed=full old-aliases=full');
           NODE
