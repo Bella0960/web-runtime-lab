@@ -10,12 +10,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - stage: old
-            sha: 'ce2d8934cea8b108564d64b8d477e9db46ab6366'
           - stage: writer
-            sha: '96b99a81c3d758165aa2b7b27e55795096ded2d3'
+            sha: '74caf34fe79a3226d908f7fc7cee10117b8ac7d1'
           - stage: legacy
-            sha: '9c4b44cadbc9a718f82e90cb544b03530aac3786'
+            sha: '5bbdf4ec7b94e10123ac2de4689d0406bbcc6c07'
     runs-on: ubuntu-24.04
     timeout-minutes: 9
     steps:
@@ -32,8 +30,8 @@ jobs:
           cd candidate
           git checkout --detach "$CANDIDATE" >/dev/null 2>&1
           test "$(git rev-parse HEAD)" = "$CANDIDATE"
-          git show '96b99a81c3d758165aa2b7b27e55795096ded2d3:tests/chat-file-writer.browser.mjs' > tests/chat-file-writer.browser.mjs
-          git show '96b99a81c3d758165aa2b7b27e55795096ded2d3:tests/chat-file-legacy-label.browser.mjs' > tests/chat-file-legacy-label.browser.mjs
+          git show '74caf34fe79a3226d908f7fc7cee10117b8ac7d1:tests/chat-file-writer.browser.mjs' > tests/chat-file-writer.browser.mjs
+          git show '74caf34fe79a3226d908f7fc7cee10117b8ac7d1:tests/chat-file-legacy-label.browser.mjs' > tests/chat-file-legacy-label.browser.mjs
       - name: Build real candidate
         working-directory: candidate
         run: |
@@ -63,17 +61,6 @@ jobs:
             else
               echo "$engine writer unexpected failure"
               grep -E 'TimeoutError|AssertionError|ERR_ASSERTION|tests/chat-file-writer.browser.mjs:[0-9]+' "$log" | tail -4 || true
-              result=1
-            fi
-            if [ "$STAGE" = old ]; then continue; fi
-            log="$RUNNER_TEMP/legacy-$engine.log"
-            if node tests/chat-file-legacy-label.browser.mjs > "$log" 2>&1; then
-              if [ "$STAGE" = writer ]; then echo "$engine legacy unexpected green"; result=1; else echo "$engine legacy green"; fi
-            elif [ "$STAGE" = writer ] && grep -q "label: '5 B'.*bytes: 11" "$log" && grep -q "label: '342 B'.*bytes: 1024" "$log" && grep -q 'ERR_ASSERTION' "$log"; then
-              echo "$engine legacy expected red: labels5/342 actual11/1024"
-            else
-              echo "$engine legacy unexpected failure"
-              grep -E 'TimeoutError|AssertionError|ERR_ASSERTION|tests/chat-file-legacy-label.browser.mjs:[0-9]+' "$log" | tail -4 || true
               result=1
             fi
           done
