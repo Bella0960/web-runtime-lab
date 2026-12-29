@@ -28,5 +28,5 @@ jobs:
           set +e
           node --test --test-concurrency=1 tests/group-image-archive.browser.test.mjs tests/chat-regression-contract.test.mjs tests/chat-data-isolation.test.mjs tests/tutorial-page-contract.test.mjs tests/tutorial-dated-playbook.browser.test.mjs tests/tutorial-public-notices.browser.test.mjs >/tmp/verify.log 2>&1
           status=$?
-          grep -E '^ok |^not ok |^# (tests|pass|fail)|at file:.*tests/.*:[0-9]+:[0-9]+|AssertionError|TimeoutError' /tmp/verify.log | cut -c1-400 || true
+          grep -E '^ok |^not ok |^# (tests|pass|fail)|at .*tests/.*:[0-9]+:[0-9]+|AssertionError|TimeoutError|location:|failureType:|code:|locator.waitFor:|page.waitForURL:|page.waitForFunction:' /tmp/verify.log | cut -c1-400 || true
           exit "$status"
