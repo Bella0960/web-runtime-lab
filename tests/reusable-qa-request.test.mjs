@@ -290,3 +290,33 @@ test('WebKit progress is numeric, monotonic and never invents a cache result',as
   webkitPhases(v=>empty.push(v))('other',4000);
   assert.deepEqual(empty,[]);
 });
+
+test('a discovery-only red schedule does not replace actual regression evidence',async()=>{
+  const {clearHistory}=await import('../scripts/qa-regression-history.mjs');
+  const success={id:1,head_branch:'main',status:'completed',conclusion:'success',event:'push'};
+  const poll={id:2,head_branch:'main',status:'completed',conclusion:'failure',event:'schedule'};
+  const page=(...workflow_runs)=>({total_count:workflow_runs.length,workflow_runs});
+  const release={name:'QA request known',conclusion:'success',steps:[{name:'Automatically select scope, validate and publish QA once',conclusion:'success'}]};
+  const regression={name:'Full QA regression known',conclusion:'success'};
+  const suffix=' ${{ needs.preflight.outputs.sha }}';
+  const jobs=[{name:'preflight',status:'completed',conclusion:'failure',steps:[
+    {name:'Validate immutable request',conclusion:'skipped',status:'completed'},
+    {name:'Pull exact candidate from successful source handoff',conclusion:'failure',status:'completed'}]},
+    ...['request-contract','Owner approval'+suffix,'QA request'+suffix,'Full QA regression'+suffix].map(name=>({name,status:'completed',conclusion:'skipped',steps:null}))];
+  const check=(pollRun=poll,discovery=jobs,previous=[release,regression],older=true)=>
+    clearHistory(page(),older?page(pollRun,success):page(pollRun),3,id=>{
+      const j=id===2?discovery:previous;return {total_count:j.length,jobs:j}
+    });
+  assert.equal(check(),true);
+  assert.equal(check(poll,jobs,[release,{...regression,conclusion:'failure'}]),false);
+  assert.equal(check(poll,jobs,[],false),false);
+  for(const prop of [{event:'push'},{status:'in_progress'},{conclusion:'cancelled'}])assert.equal(check({...poll,...prop}),false);
+  for(const index of [1,2,3,4]){
+    for(const change of [{name:'unknown'},{steps:[{conclusion:'skipped'}]},{conclusion:'failure'},{conclusion:'success'},{status:'queued'}]){
+      assert.equal(check(poll,jobs.map((j,i)=>i===index?{...j,...change}:j)),false);
+    }
+  }
+  assert.equal(check(poll,jobs.slice(0,-1)),false);
+  assert.equal(check(poll,[...jobs,{name:'another job'}]),false);
+  assert.equal(check(poll,[{...jobs[0],steps:[]},...jobs.slice(1)]),false);
+});
