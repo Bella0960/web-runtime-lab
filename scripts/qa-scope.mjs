@@ -97,6 +97,9 @@ export function timingReader(known,emit) {
         emit('QA_TIME:'+match.slice(1).join(':'));
         count++;
       }
+      // Numeric diagnostic only: never treat a phase completion as release evidence.
+      const phase=line.match(/^QA_WEBKIT_PROVISION:(dependencies|browser):([12]):(success|nonzero-exit|timeout|spawn-error|package-state|budget):(0|[1-9]\d{0,5})$/);
+      if(phase && Number(phase[4])<=366000){emit('QA_WEBKIT_PROVISION:'+phase.slice(1).join(':'));count++;}
       const install=line.match(/^QA_WEBKIT_INSTALL_ATTEMPT:([12]):(success|nonzero-exit|timeout|spawn-error)$/);
       if(install){emit('QA_WEBKIT_INSTALL_ATTEMPT:'+install.slice(1).join(':'));count++;}
     }
@@ -106,13 +109,14 @@ export function timingReader(known,emit) {
 // Only fixed phase names and elapsed times escape the sealed log. Do not
 // infer a cache hit when download progress is missing.
 export function webkitPhases(emit) {
-  let next=0;
+  let next=0,tail='';
   const stages=[['dependencies',/Installing dependencies\.\.\./],
     ['download',/Downloading WebKit\b/],
     ['downloaded',/WebKit [^\r\n]{1,120}downloaded to /]];
   return (chunk,elapsed)=>{
+    const sample=tail+String(chunk);tail=sample.slice(-180);
     for(let i=next;i<stages.length;i++){
-      if(stages[i][1].test(chunk)){
+      if(stages[i][1].test(sample)){
         emit('QA_WEBKIT_PHASE:'+stages[i][0]+':'+Math.round(elapsed)+'ms');
         next=i+1;
       }
