@@ -15,10 +15,10 @@ jobs:
       - name: Build exact candidate
         run: |
           git clone --no-checkout https://github.com/Bella0960/q7v2k9n4x6r8.git candidate
-          git -C candidate fetch --no-tags origin 80d82941ee74617576a8bacde2a78d6ce8c0b4f9
-          git -C candidate checkout --detach 80d82941ee74617576a8bacde2a78d6ce8c0b4f9
+          git -C candidate fetch --no-tags origin 5915568e3f07b284b71f9c6b2d1a14b98798c2f8
+          git -C candidate checkout --detach 5915568e3f07b284b71f9c6b2d1a14b98798c2f8
           cd candidate
-          test "$(git rev-parse HEAD)" = "80d82941ee74617576a8bacde2a78d6ce8c0b4f9"
+          test "$(git rev-parse HEAD)" = "5915568e3f07b284b71f9c6b2d1a14b98798c2f8"
           npm ci >/tmp/install.log 2>&1
           npm run build >/tmp/build.log 2>&1
           npx playwright install --with-deps chromium webkit >/tmp/browser.log 2>&1
