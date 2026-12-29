@@ -253,3 +253,23 @@ test('profile stream accepts only known numeric timing and fixed install outcome
   read('aaaaaaaa:1:200\n# QA_TIME:CASE:bbbbbbbbbbbbbbbb:1:4\nQA_WEBKIT_INSTALL_ATTEMPT:2:success\nQA_WEBKIT_INSTALL_ATTEMPT:1:other\n');
   assert.deepEqual(output,['QA_TIME:FILE:aaaaaaaaaaaaaaaa:1:200','QA_WEBKIT_INSTALL_ATTEMPT:2:success']);
 });
+
+test('a no-op, verify, partial history or unresolved background regression never clears risk',async()=>{
+  const {clearHistory}=await import('../scripts/qa-regression-history.mjs');
+  const page=(...ids)=>({total_count:ids.length,workflow_runs:ids.map(id=>({id,event:'push',head_branch:'main',status:'completed',conclusion:'success'}))});
+  const job=(...jobs)=>({total_count:jobs.length,jobs});
+  const bg=conclusion=>({name:'Full QA regression '+sha,conclusion});
+  const release={name:'QA request '+sha,conclusion:'success',steps:[{name:'Automatically select scope, validate and publish QA once',conclusion:'success'}]};
+  const data={1:job(release,bg('success')),2:job({name:'Verify',conclusion:'success'}),3:job(bg('skipped')),4:job(bg('failure'))};
+  const check=daily=>clearHistory(daily,page(9,2,1),9,id=>data[id]);
+  assert.equal(check(page()),true);
+  assert.equal(check(page(3,4)),false);
+  assert.equal(check(page(3)),false);
+  for(const outcome of ['failure','cancelled',null]){
+    data[1]=job(release,bg(outcome));
+    assert.equal(check(page()),false);
+  }
+  data[1]={total_count:2,jobs:[release]};
+  assert.throws(()=>check(page()),/Incomplete/);
+  assert.equal(check({total_count:2,workflow_runs:[]}),false);
+});
