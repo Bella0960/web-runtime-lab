@@ -8,7 +8,7 @@ const reviewed = new Map([
   ['scripts/qa-release-plan.mjs','d07d31196f99533ca9fa525140efe3a8a945dea8']
 ]);
 const secondReview = new Map([
-  ['scripts/qa-direct-release.mjs','dde633e45bcbc0b7e64c6d76131fc83c537fc89b'],
+  ['scripts/qa-direct-release.mjs','cd7abe00ed7c1a03f58eff75e40d177721194c69'],
   ['scripts/qa-release-plan.mjs','14faf233c141133a9c4cdf88f8b39a2bebe691db'],
   ['scripts/qa-timings.mjs','4ffd439d0466dba43fd361e342167a7ad54d8c03']
 ]);
