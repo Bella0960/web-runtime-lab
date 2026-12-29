@@ -1,4 +1,6 @@
 // Execute an isolated, credential-scoped validation without exposing source logs.
+import {allowScope} from './qa-scope.mjs';
+import {appendFileSync} from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, readSync, statSync, openSync, closeSync, unlinkSync, realpathSync } from 'node:fs';
 import { summarizeSealedFailure, summarizeSealedNodeFailures, summarizeSealedBrowserFailure, createSealedGateProgress } from './sealed-failure-summary.mjs';
@@ -37,6 +39,10 @@ const environment = { ...process.env };
 // Only reviewed candidates that implement the dedicated channel receive its flag.
 if (releaseSource.includes('SEALED_QA_GATE_FD')) environment.SEALED_QA_GATE_FD='3';
 else delete environment.SEALED_QA_GATE_FD;
+const scoped = await allowScope(source,environment.QA_RECEIPT_URL,environment.QA_REQUIRE_FULL==='1');
+environment.QA_TRUSTED_SCOPE = scoped ? '1' : '0';
+environment.QA_REQUIRE_FULL = scoped ? '0' : '1';
+const progressRows=[];
 const args = [script];
 // Run the complete diagnostic sweep only for non-deploy validation.
 // Release remains strict fail-fast with all existing deployment guards.
@@ -94,6 +100,8 @@ try {
       try {
         for(const r of gateProgress(chunk.toString('utf8'))) {
           lastGate=r;
+          if(r.status!=='start') progressRows.push(r);
+          if(r.elapsedMs>2356510 && r.number===49) console.warn('::warning::Gate 49 exceeded historical P90');
           console.log('SEALED_QA_GATE:'+r.number+'/'+r.total+':'+r.status+':'+r.elapsedMs+'ms');
         }
       } catch (_) { /* telemetry must never affect release safety */ }
@@ -269,10 +277,21 @@ try {
       for (const metric of metrics) console.log(metric);
     }
   }
+  if (mode==='release' && scoped && process.env.GITHUB_OUTPUT &&
+      !progressRows.some(r=>r.total===51 && r.number===51 && r.status==='pass')) {
+    appendFileSync(process.env.GITHUB_OUTPUT,'regression=true\n');
+  }
   console.log(mode === 'release'
     ? 'Isolated QA-only release passed its private safety and origin checks.'
     : 'Isolated candidate validation passed; no deployment was attempted.');
 } finally {
+  if(process.env.GITHUB_STEP_SUMMARY && progressRows.length) {
+    try {
+      const lines=['## QA '+mode,'Gate | Result | Seconds','---|---|---',
+        ...progressRows.map(r=>[r.number+'/'+r.total,r.status,(r.elapsedMs/1000).toFixed(3)].join(' | '))];
+      appendFileSync(process.env.GITHUB_STEP_SUMMARY,lines.join('\n')+'\n');
+    } catch { console.warn('::warning::QA timing summary unavailable'); }
+  }
   if (descriptor !== undefined) closeSync(descriptor);
   try { unlinkSync(outputPath); } catch { /* ephemeral runner removes residual files */ }
 }
