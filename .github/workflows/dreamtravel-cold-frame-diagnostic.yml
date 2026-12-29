@@ -1,64 +1,61 @@
-name: Isolated combined layout and test throughput review
+name: Isolated full suite duration profiling
 on:
   push:
     branches: [diagnostic/dreamtravel-675]
 permissions:
   contents: read
 jobs:
-  layout:
+  profile:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 90
     steps:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Build exact staged source
+      - name: Build exact reviewed candidate
         run: |
           git clone --no-checkout https://github.com/Bella0960/q7v2k9n4x6r8.git candidate
-          git -C candidate fetch --no-tags origin 270ec31f580c6fd9fbc76e1003aeaeeee6097b7c
-          git -C candidate checkout --detach 270ec31f580c6fd9fbc76e1003aeaeeee6097b7c
+          git -C candidate fetch --no-tags origin 5270a733d3103e8fac69c4289fe8028552e65f7e
+          git -C candidate checkout --detach 5270a733d3103e8fac69c4289fe8028552e65f7e
           cd candidate
           npm ci
           npm run build
           npx playwright install --with-deps chromium webkit
-      - name: Verify original functionality in two browser engines
+      - name: Profile the full original serial test selection
         working-directory: candidate
         run: |
-          for engine in chromium webkit; do
-            ENGINE="$engine" node tests/r21-inactive-layout.browser.mjs
-            ENGINE="$engine" node tests/settings-inert-layout.browser.mjs
-            ENGINE="$engine" node perf/site-conversations.mjs
-          done
-  throughput:
-    runs-on: ubuntu-latest
-    timeout-minutes: 35
-    steps:
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: Build exact staged source once
-        run: |
-          git clone --no-checkout https://github.com/Bella0960/q7v2k9n4x6r8.git candidate
-          git -C candidate fetch --no-tags origin 270ec31f580c6fd9fbc76e1003aeaeeee6097b7c
-          git -C candidate checkout --detach 270ec31f580c6fd9fbc76e1003aeaeeee6097b7c
-          cd candidate
-          npm ci
-          npm run build
-          npx playwright install --with-deps chromium
-      - name: Compare unmodified and optimized test timings on same built app
-        working-directory: candidate
-        run: |
+          cat >/tmp/profile-reporter.mjs <<'JS'
+          import path from 'node:path';
+          export default async function* reporter(source) {
+            for await (const event of source) {
+              const d=event.data??{};
+              if(event.type==='test:pass'||event.type==='test:fail') {
+                if(d.file&&Number.isFinite(d.details?.duration_ms)) {
+                  const file=path.relative(process.cwd(),d.file);
+                  yield JSON.stringify({type:event.type,nesting:d.nesting,file,name:d.name,duration:d.details.duration_ms})+'\n';
+                }
+              } else if(event.type==='test:summary') yield JSON.stringify({type:'summary',data:d})+'\n';
+            }
+          }
+          JS
+          set +e
+          node --test --test-concurrency=1 --test-reporter=/tmp/profile-reporter.mjs > /tmp/full-duration.ndjson
+          status=$?
           set -e
-          git fetch --no-tags origin 5270a733d3103e8fac69c4289fe8028552e65f7e
-          node --test tests/qa-chat-matrix.test.mjs
-          files="tests/chat-light-surfaces-browser.mjs tests/clock-palette-longpress.test.mjs tests/r4-mobile-nine-width.browser.test.mjs"
-          for version in 5270a733d3103e8fac69c4289fe8028552e65f7e 270ec31f580c6fd9fbc76e1003aeaeeee6097b7c; do
-            for f in $files; do git show "$version:$f" > "$f"; done
-            for f in $files; do
-              start=$(date +%s%3N)
-              node "$f"
-              end=$(date +%s%3N)
-              echo "TIMING $version $f $((end-start))ms"
-            done
-          done
-          git diff --exit-code -- $files
+          python - <<'PY'
+          import json,collections
+          rows=[]
+          for x in open('/tmp/full-duration.ndjson'):
+              try: rows.append(json.loads(x))
+              except: pass
+          top=[r for r in rows if r.get('nesting')==0]
+          print('TIMING_TOP_LEVEL_COUNT',len(top),'ALL_PASS_FAIL_EVENTS',sum('duration' in r for r in rows))
+          by=collections.defaultdict(float)
+          for r in top: by[r['file']]+=r['duration']
+          for f,t in sorted(by.items(),key=lambda x:-x[1])[:40]:
+              print('FILE_TIMING',round(t),f)
+          for r in rows:
+              if r.get('type')=='test:fail': print('FAILED',r.get('file'),r.get('name'))
+              elif r.get('type')=='summary': print('SUMMARY',json.dumps(r.get('data'),ensure_ascii=False))
+          PY
+          exit "$status"
