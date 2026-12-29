@@ -1,0 +1,55 @@
+name: Exact ordinary module decision proof
+on:
+  push:
+    branches: [diagnostic/exact-file-ticket-plan-1230]
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate real Git decisions with no build or deployment
+        env:
+          SOURCE_REPOSITORY: ${{ secrets.CANDIDATE_REPOSITORY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 'c56aa7f514f3dc42556d510b3014fd28e716e4df'
+          git init -q product
+          git -C product fetch -q --depth=10 "https://github.com/$SOURCE_REPOSITORY.git" 5bbdf4ec7b94e10123ac2de4689d0406bbcc6c07 > /dev/null 2>&1
+          git -C product checkout -q --detach FETCH_HEAD
+          node --input-type=module - 2>/tmp/exact-decision-error.log <<'NODE'
+          import assert from 'node:assert/strict';
+          import {execFileSync} from 'node:child_process';
+          import {trustedScope} from './scripts/qa-scope.mjs';
+          import {getReleasePlan} from './product/scripts/qa-release-plan.mjs';
+          process.chdir('product');
+          const git=(...args)=>execFileSync('git',args,{encoding:'utf8',stdio:'pipe'});
+          const core='74caf34fe79a3226d908f7fc7cee10117b8ac7d1',head='5bbdf4ec7b94e10123ac2de4689d0406bbcc6c07',prior='ce2d8934cea8b108564d64b8d477e9db46ab6366',old='c0d70d8d291872aa3fdd75bb1a9406da5fb0e9dd';
+          assert.equal(git('rev-parse','HEAD').trim(),head);
+          assert.ok(trustedScope(core,head,git));
+          process.env.QA_TRUSTED_SCOPE='1';
+          const plan=getReleasePlan(core,head);
+          assert.equal(plan.mode,'module');
+          assert.deepEqual(plan.tests,[
+            'chat-file-legacy-label.browser.test.mjs','chat-file-writer.browser.test.mjs','chat-image-reload.browser.test.mjs','group-file-archive.browser.mjs',
+            'chat-composer-button-boundary.browser.mjs','chat-r21-settings.browser.mjs','group-image-archive.browser.mjs','r6-contacts-pinyin.browser.test.mjs','qa-local-search.browser.mjs','tutorial-page-contract.test.mjs'
+          ]);
+          const release=git('show',head+':scripts/qa-direct-release.mjs');
+          assert.ok(release.includes("releasePlan.tests.includes('chat-file-legacy-label.browser.test.mjs') ? [['node',['scripts/qa-install-webkit.mjs']]]"));
+          for(const p of ['tests/chat-file-legacy-label.browser.test.mjs','tests/chat-file-writer.browser.test.mjs']){
+            const source=git('show',head+':'+p);
+            assert.ok(source.includes("['chromium','webkit']"));
+          }
+          assert.equal(trustedScope(prior,core,git),false);
+          assert.equal(trustedScope(prior,head,git),false);
+          assert.equal(getReleasePlan(prior,core).mode,'standard');
+          assert.equal(trustedScope(head,core,git),false);
+          assert.equal(trustedScope(head,head,git),false);
+          assert.equal(trustedScope(old,prior,git),true);
+          console.log('REAL_ORDINARY_HANDOFF_OK scope=module related=10 dual-kernel=required core=full older=refused reverse=refused duplicate=refused previous-presentation=preserved');
+          NODE
