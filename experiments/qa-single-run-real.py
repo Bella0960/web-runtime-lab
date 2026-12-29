@@ -2,7 +2,7 @@
 Static artifact identity only; worker bundling and release guards remain future work.
 Never publish raw candidate logs or real build artifacts.
 """
-import hashlib, json, os, posixpath, re, subprocess, tarfile, tempfile, time, uuid
+import hashlib, json, os, posixpath, re, shutil, subprocess, tarfile, tempfile, time, uuid
 from pathlib import Path
 BASE=Path(__file__).parent
 CONFIG=json.loads((BASE/"qa-single-run-plan.json").read_text())
@@ -59,8 +59,11 @@ with tempfile.TemporaryDirectory(prefix="qa-real-experiment-") as td:
         # No host mounts, no Docker socket, no secrets, no privileged mode.
         # Root exists only inside isolated container for reviewed OS/browser provisioning.
         run(["docker","run","-d","--name",name,"--init","--security-opt","no-new-privileges:true","--pids-limit","2048","--memory","6g","--shm-size","1g",image_id,"sleep","7200"],check=True,stdout=subprocess.DEVNULL)
+        host_node=Path(shutil.which("node")).resolve()
+        if host_node.parent.name!="bin" or subprocess.check_output([str(host_node),"--version"],text=True).strip()!="v22.23.5": raise RuntimeError("trusted Node toolchain mismatch")
+        run(["docker","cp",str(host_node.parent.parent),name+":/opt/verified-node"],check=True,stdout=subprocess.DEVNULL)
         def execute(args,user="pwuser",cwd=CWD,timeout=4200,log=None):
-            cmd=["docker","exec","--user",user,"--workdir",cwd,"--env","CI=true","--env","HOME="+("/root" if user=="root" else "/home/pwuser"),name]+args
+            cmd=["docker","exec","--user",user,"--workdir",cwd,"--env","CI=true","--env","PATH=/opt/verified-node/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin","--env","HOME="+("/root" if user=="root" else "/home/pwuser"),name]+args
             if log is None:
                 r=run(cmd,capture_output=True,text=True,timeout=timeout)
                 if r.returncode!=0:raise RuntimeError("isolated setup failed")
@@ -71,7 +74,7 @@ with tempfile.TemporaryDirectory(prefix="qa-real-experiment-") as td:
         execute(["sh","-c","mkdir -p /work && chown pwuser:pwuser /work"],user="root",cwd="/")
         node=execute(["node","-p","process.versions.node"],cwd="/work")
         say("ISOLATED_NODE "+node)
-        if not node.startswith("22."): raise RuntimeError("Node version differs from approved runner")
+        if node!="22.23.5": raise RuntimeError("Node version differs from approved runner")
         execute(["git","clone","--no-checkout",REPO,"candidate"],cwd="/work",timeout=180)
         execute(["git","fetch","--no-tags","origin",SHA],timeout=180)
         execute(["git","checkout","-b",BRANCH,SHA])

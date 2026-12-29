@@ -12,5 +12,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
       - name: Run exact reviewed gate plan and seal static bytes without deployment
         run: python3 experiments/qa-single-run-real.py
