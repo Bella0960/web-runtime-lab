@@ -241,6 +241,10 @@ test('second policy permits reviewed adjacent pages only with identical pinned p
   assert.equal(trustedScope(sha,head,git),true);
   mode='120000';assert.equal(trustedScope(sha,head,git),false);
   mode='100644';diff+='M\0shared/js/runtime.js\0';assert.equal(trustedScope(sha,head,git),false);
+  for(const path of ['wallet/takeout.html','chat/date/date.html','chat/call/voice-call.html','chat/call/video-call.html','theme-studio/workbench.html']){
+    diff='M\0'+path+'\0';
+    assert.equal(trustedScope(sha,head,git),false,path);
+  }
   diff='M\0chat/v21/home.html\0';
   ids['scripts/qa-release-plan.mjs']=head;
   assert.equal(trustedScope(sha,head,git),false);

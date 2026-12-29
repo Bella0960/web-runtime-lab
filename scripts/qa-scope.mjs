@@ -12,6 +12,8 @@ const secondReview = new Map([
   ['scripts/qa-release-plan.mjs','14faf233c141133a9c4cdf88f8b39a2bebe691db'],
   ['scripts/qa-timings.mjs','4ffd439d0466dba43fd361e342167a7ad54d8c03']
 ]);
+// Keep the Edge-dependent takeout route and routes depending on obsolete
+// chat-detail / studio DOM probes on the full path until independently fixed.
 const entries=new Set([
   "chat/v21/r21.html",
   "chat/chat/chat-search.html",
@@ -26,17 +28,12 @@ const entries=new Set([
   "worldbook/worldbook/worldbook.html",
   "forum/forum.html",
   "forum/forum-detail.html",
-  "wallet/takeout.html",
   "couple/couple.html",
   "chat/footprint/footprint.html",
   "inspect-phone/phone.html",
   "inspect-phone/select.html",
-  "chat/date/date.html",
   "chat/date/journey.html",
-  "chat/call/voice-call.html",
-  "chat/call/video-call.html",
   "beauty/beauty.html",
-  "theme-studio/workbench.html",
   "theme-store/theme-store.html",
   "games/games.html",
   "wallet/wallet.html",
