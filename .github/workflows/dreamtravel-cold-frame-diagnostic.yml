@@ -5,13 +5,56 @@ on:
 permissions:
   contents: read
 jobs:
+  texture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Rasterize existing local texture in a separate runner
+        run: |
+          git clone --no-checkout https://github.com/Bella0960/q7v2k9n4x6r8.git candidate
+          git -C candidate fetch --no-tags origin 3db0ffddfe79522ec5d53144515e47fdd135afb5
+          git -C candidate checkout --detach 3db0ffddfe79522ec5d53144515e47fdd135afb5
+          cd candidate
+          npm ci
+          npx playwright install --with-deps webkit
+          cat > raster-repro.mjs <<'JS'
+          import fs from 'node:fs';
+          import {webkit} from 'playwright';
+          const html=fs.readFileSync('travel/dream-travel.html','utf8');
+          const m=html.match(/\.art-grain\{[^\n]*?background-image:url\("data:image\/svg\+xml,([^"]+)"\)/);
+          if(!m)throw Error('existing texture unavailable');
+          const src=decodeURIComponent(m[1]).replace('<svg ', '<svg width="360" height="360" ');
+          const browser=await webkit.launch();
+          const page=await browser.newPage();
+          const png=await page.evaluate(async svg=>{
+            const im=new Image();
+            im.src='data:image/svg+xml,'+encodeURIComponent(svg);
+            await im.decode();
+            const c=document.createElement('canvas');c.width=c.height=360;
+            c.getContext('2d').drawImage(im,0,0,360,360);
+            return c.toDataURL('image/png').split(',')[1];
+          },src);
+          fs.writeFileSync('/tmp/texture.png',Buffer.from(png,'base64'));
+          console.log('Texture bytes',Buffer.from(png,'base64').length);
+          await browser.close();
+          JS
+          node raster-repro.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: local-grain-texture
+          path: /tmp/texture.png
+          retention-days: 1
   frame-probe:
+    needs: texture
     runs-on: ubuntu-latest
     timeout-minutes: 22
     strategy:
       fail-fast: false
       matrix:
-        variant: [baseline, grain-only-probe, blur-only-probe, both-effects-probe]
+        variant: [baseline, raster-grain-probe]
         repeat: [1, 2]
     steps:
       - uses: actions/setup-node@v4
@@ -28,20 +71,27 @@ jobs:
           npm ci
           npm run build
           npx playwright install --with-deps webkit
-      - name: Diagnostic-only offscreen composite isolation
+      - uses: actions/download-artifact@v4
+        with:
+          name: local-grain-texture
+          path: /tmp/local-texture
+      - name: Diagnostic-only replace turbulence with rasterized equivalent
         working-directory: candidate
         env:
           PROBE: ${{ matrix.variant }}
         run: |
-          if [ "$PROBE" != baseline ]; then
+          if [ "$PROBE" = raster-grain-probe ]; then
             python - <<'PY'
           from pathlib import Path
-          import os
+          import base64,re,urllib.parse
           p=Path('dist/travel/dream-travel.html')
           s=p.read_text()
-          assert s.count('</head>')==1
-          css={'grain-only-probe':'.art-grain{display:none!important}', 'blur-only-probe':'.bottom-nav{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}', 'both-effects-probe':'.art-grain{display:none!important}.bottom-nav{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}'}[os.environ['PROBE']]
-          p.write_text(s.replace('</head>', '<style>'+css+'</style></head>'))
+          pat=r'(\.art-grain\{[^\n]*?background-image:url\("data:image/svg\+xml,)([^"]+)("\))'
+          assert len(re.findall(pat,s))==1
+          png=base64.b64encode(Path('/tmp/local-texture/texture.png').read_bytes()).decode()
+          svg='<svg viewBox="0 0 180 180" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><image width="180" height="180" xlink:href="data:image/png;base64,'+png+'"/></svg>'
+          s=re.sub(pat,lambda m:m.group(1)+urllib.parse.quote(svg,safe='')+m.group(3),s)
+          p.write_text(s)
           PY
           fi
       - name: Record cold ready and frame timestamps without external requests
@@ -76,4 +126,4 @@ jobs:
             ENGINE=webkit N=5 node perf/site-navigation.mjs > "/tmp/dream-frame-$i.log" 2>&1 || true
             grep -E 'dreamtravel|site-nav webkit' "/tmp/dream-frame-$i.log" | tail -18 || true
           done
-          echo 'Diagnostic only: grain and blur separation in built files is an ablation, not a product patch. No external calls or deployment.'
+          echo 'Diagnostic only: equivalent raster texture in built files is an experiment, not a product patch. No external calls or deployment.'
