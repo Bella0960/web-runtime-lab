@@ -1,0 +1,54 @@
+name: Isolated gate49 parallelism comparison
+on:
+  push:
+    branches: [experiment/qa-gate49-parallel-1229]
+permissions:
+  contents: read
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        concurrency: [1, 2]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Build exact candidate with identical prerequisites
+        run: |
+          git clone --no-checkout https://github.com/Bella0960/q7v2k9n4x6r8.git candidate
+          git -C candidate fetch --no-tags origin dbe2f631e49d7457f96fbc0702a203ab52e22313
+          git -C candidate checkout --detach dbe2f631e49d7457f96fbc0702a203ab52e22313
+          cd candidate
+          test "$(git rev-parse HEAD)" = "dbe2f631e49d7457f96fbc0702a203ab52e22313"
+          npm ci --no-audit --no-fund >/tmp/install.log 2>&1
+          npm run build >/tmp/build.log 2>&1
+          npx playwright install --with-deps chromium webkit >/tmp/browser.log 2>&1
+          echo "EXACT_BUILD_OK dbe2f631e49d7457f96fbc0702a203ab52e22313"
+          echo "CORES $(nproc)"
+      - name: Run entire existing gate49 without deploy credentials
+        working-directory: candidate
+        env:
+          TEST_CONCURRENCY: ${{ matrix.concurrency }}
+        run: |
+          set +e
+          /usr/bin/time -f 'GATE49 elapsed=%e cpu_user=%U cpu_system=%S peak_rss_kb=%M' -o /tmp/timing.log node --test --test-concurrency="$TEST_CONCURRENCY" >/tmp/gate49.log 2>&1
+          result=$?
+          cat /tmp/timing.log
+          grep -E '^# (tests|suites|pass|fail|cancelled|skipped|todo|duration_ms)' /tmp/gate49.log | tail -8
+          python3 - <<'PY'
+          import re, hashlib
+          lines=open('/tmp/gate49.log',encoding='utf8',errors='replace').read().splitlines()
+          tests=[]
+          for l in lines:
+              m=re.match(r'^\s*(ok|not ok)\s+\d+\s+-\s+(.*)',l)
+              if m:
+                  name=m.group(2).split(' # time=')[0]
+                  tests.append(name)
+          print('TEST_ID_COUNT',len(tests))
+          print('SORTED_TEST_ID_SHA256', hashlib.sha256('\n'.join(sorted(tests)).encode()).hexdigest())
+          PY
+          echo "GATE49_RESULT $result"
+          exit "$result"
