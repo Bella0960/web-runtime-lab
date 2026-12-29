@@ -28,9 +28,9 @@ function shape(text){
   }
   return text;
 }
-export function exactTakeoutEdit(base,head,git){
+export function exactTakeoutEdit(base,head,git,reviewedTests=null){
   for(const rev of [base,head]) for(const [path,expected] of evidence) {
-    if(git('ls-tree',rev,'--',path)!==expected+'\t'+path+'\n')return false;
+    if(git('ls-tree',rev,'--',path)!==(path==='tests'&&reviewedTests?reviewedTests:expected)+'\t'+path+'\n')return false;
   }
   const path='wallet/takeout.html',approved=shape(git('cat-file','blob',originalTakeout));
   if(!approved)return false;

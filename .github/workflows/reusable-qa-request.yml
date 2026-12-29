@@ -4,7 +4,7 @@ on:
     - cron: '13,28,43,58 * * * *'
   pull_request:
     branches: [main]
-    paths: ['.github/workflows/reusable-qa-request.yml', '.github/workflows/qa-live-regression.yml', 'scripts/qa-scope.mjs', 'scripts/qa-regression-history.mjs', 'tests/reusable-qa-request.test.mjs', 'scripts/sealed-failure-summary.mjs', 'scripts/run-candidate.mjs', 'tests/sealed-failure-summary.test.mjs', 'scripts/qa-candidate-pull.mjs', 'tests/qa-candidate-pull.test.mjs', 'tests/qa-target-guard.test.mjs']
+    paths: ['.github/workflows/reusable-qa-request.yml', '.github/workflows/qa-live-regression.yml', 'scripts/qa-scope.mjs', 'scripts/qa-takeout-review.mjs', 'scripts/qa-guide-pair-review.mjs', 'scripts/qa-reviewed-surface-v4.mjs', 'tests/takeout-pilot-scope.test.mjs', 'tests/tutorial-pair-policy.test.mjs', 'tests/qa-reviewed-surface-v4.test.mjs', 'scripts/qa-regression-history.mjs', 'tests/reusable-qa-request.test.mjs', 'scripts/sealed-failure-summary.mjs', 'scripts/run-candidate.mjs', 'tests/sealed-failure-summary.test.mjs', 'scripts/qa-candidate-pull.mjs', 'tests/qa-candidate-pull.test.mjs', 'tests/qa-target-guard.test.mjs']
   workflow_dispatch:
     inputs:
       operation:
@@ -42,7 +42,7 @@ jobs:
         with:
           node-version: '22'
       - name: Test public request contract without private access
-        run: node --test tests/reusable-qa-request.test.mjs tests/sealed-failure-summary.test.mjs tests/qa-candidate-pull.test.mjs tests/qa-target-guard.test.mjs
+        run: node --test tests/reusable-qa-request.test.mjs tests/sealed-failure-summary.test.mjs tests/qa-candidate-pull.test.mjs tests/qa-target-guard.test.mjs tests/takeout-pilot-scope.test.mjs tests/tutorial-pair-policy.test.mjs tests/qa-reviewed-surface-v4.test.mjs
   preflight:
     if: >-
       github.ref == 'refs/heads/main' && github.actor == github.repository_owner &&

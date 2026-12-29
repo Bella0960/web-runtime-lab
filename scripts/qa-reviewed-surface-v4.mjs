@@ -1,0 +1,185 @@
+import {pairedGuideDelta} from './qa-guide-pair-review.mjs';
+import {exactTakeoutEdit} from './qa-takeout-review.mjs';
+// First release of this exact execution policy goes through full checks.
+// Later vetted small diffs must descend from that reviewed deployed baseline.
+export const reviewedSurfaceBase='e17c9adad69b460408dacf1b7fda5b49c8882bed';
+export const reviewedSurfacePlan='b3eebd9722e2ca803af5f3b8a52b0dd67759fcfc';
+const common=[
+  "scripts/qa-direct-release.mjs",
+  "scripts/qa-release-plan.mjs",
+  "scripts/qa-install-webkit.mjs",
+  "scripts/qa-timings.mjs",
+  "package.json",
+  "package-lock.json",
+  "scripts/postbuild.mjs",
+  "vite.config.js",
+  "tests/helpers",
+  "tests/qa-release-plan.test.mjs",
+  "tests/account-cutover-guard.test.mjs",
+  "tests/storage-quota-reliability.test.mjs",
+  "tests/qa-surface-policy.test.mjs",
+  "tests/pwa-navigation-cache.test.mjs",
+  "tests/desktop-app-navigation.browser.mjs",
+  "tests/desktop-icon-geometry.browser.mjs",
+  "scripts/qa-postupload-readiness.mjs",
+  "scripts/qa-snapshot-policy.mjs",
+  ".github/workflows/tutorial-regression.yml",
+  "tests/tutorial-page-contract.test.mjs"
+];
+const coverage={
+  "chat/v21/r21.html": [
+    "tests/chat-composer-button-boundary.browser.mjs",
+    "tests/chat-r21-settings.browser.mjs",
+    "tests/group-image-archive.browser.mjs",
+    "tests/r6-contacts-pinyin.browser.test.mjs",
+    "tests/qa-local-search.browser.mjs"
+  ],
+  "chat/chat/chat-search.html": [
+    "tests/qa-local-search.browser.mjs",
+    "tests/chat-composer-button-boundary.browser.mjs"
+  ],
+  "chat/v21/home.html": [
+    "tests/chat-home-workbench-detail.browser.mjs",
+    "tests/r34-deferred-search.browser.mjs",
+    "tests/chat-composer-button-boundary.browser.mjs"
+  ],
+  "chat/chat/chat-settings.html": [
+    "tests/chat-r21-settings.browser.mjs",
+    "tests/group-settings-home.browser.test.mjs"
+  ],
+  "chat/chat/group-play.html": [
+    "tests/group-settings-home.browser.test.mjs",
+    "tests/group-file-archive.browser.mjs"
+  ],
+  "chat/moments/moments.html": [
+    "tests/moments-publication.browser.mjs",
+    "tests/moments-nine-grid.browser.mjs"
+  ],
+  "chat/moments/my-moments.html": [
+    "tests/moments-nine-grid.browser.mjs",
+    "tests/moments-publication.browser.mjs"
+  ],
+  "desktop/css/styles.css": [
+    "tests/desktop-personalization.browser.mjs",
+    "tests/desktop-app-navigation.browser.mjs"
+  ],
+  "desktop/widgets.html": [
+    "tests/desktop-personalization.browser.mjs",
+    "tests/desktop-app-navigation.browser.mjs"
+  ],
+  "settings/settings.html": [
+    "tests/settings-r3-entry-links.browser.mjs",
+    "tests/settings-inert-layout.browser.mjs"
+  ],
+  "worldbook/worldbook/worldbook.html": [
+    "tests/worldbook-import-encoding.browser.test.mjs",
+    "tests/chat-worldbook-picker.browser.mjs"
+  ],
+  "forum/forum.html": [
+    "tests/forum-detail-viewport.browser.mjs",
+    "tests/forum-mobile-nav-viewport.browser.mjs"
+  ],
+  "forum/forum-detail.html": [
+    "tests/forum-detail-viewport.browser.mjs"
+  ],
+  "couple/couple.html": [
+    "tests/couple-mobile-fit-1227.browser.mjs",
+    "tests/couple-growth.browser.mjs"
+  ],
+  "chat/footprint/footprint.html": [
+    "tests/footprint-persona-mobile.browser.test.mjs",
+    "tests/inspect-visible-viewport.browser.mjs"
+  ],
+  "inspect-phone/phone.html": [
+    "tests/inspect-visible-viewport.browser.mjs",
+    "tests/inspect-phone-gesture.test.mjs"
+  ],
+  "inspect-phone/select.html": [
+    "tests/inspect-visible-viewport.browser.mjs"
+  ],
+  "chat/date/journey.html": [
+    "tests/date-viewport-keyboard.browser.mjs"
+  ],
+  "beauty/beauty.html": [
+    "tests/beauty-workbench-shell.browser.mjs",
+    "tests/settings-r3-entry-links.browser.mjs"
+  ],
+  "theme-store/theme-store.html": [
+    "tests/theme-store-bottom-clearance.browser.mjs",
+    "tests/settings-r3-entry-links.browser.mjs"
+  ],
+  "games/games.html": [
+    "tests/games-storage.browser.mjs",
+    "tests/games-remediation.browser.mjs"
+  ],
+  "wallet/wallet.html": [
+    "tests/wallet-transaction.browser.mjs"
+  ],
+  "novel/workshop.html": [
+    "tests/novel-workshop-core.browser.mjs"
+  ],
+  "music/music.html": [
+    "tests/music-mobile-browser.mjs",
+    "tests/music-storage.browser.mjs",
+    "tests/music-collection-search.browser.mjs"
+  ],
+  "library/library.html": [
+    "tests/reading-coreading-mobile.browser.mjs",
+    "tests/library-storage.browser.mjs"
+  ],
+  "diary/diary.html": [
+    "tests/diary-storage.browser.mjs"
+  ],
+  "games/cooking.html": [
+    "tests/games-storage.browser.mjs",
+    "tests/cooking-interaction.browser.mjs"
+  ],
+  "games/css/cooking.css": [
+    "tests/games-storage.browser.mjs",
+    "tests/cooking-interaction.browser.mjs"
+  ],
+  "wallet/takeout.html": [
+    "tests/takeout-add-button.browser.mjs",
+    "tests/wallet-transaction.browser.mjs",
+    "tests/chat-reply-bubbles-browser.mjs"
+  ]
+};
+const searchDeps=['tests/group-social-settings-contract.test.mjs','tests/chat-light-surfaces.test.mjs','tests/chat-search-index-parity.test.mjs'];
+const musicDeps=['tests/music-duration-display.test.mjs','tests/music-data-integrity.test.mjs'];
+function verifiedRows(git,rev,paths){
+  const rows=git('ls-tree',rev,'--',...paths).trimEnd().split('\n');
+  if(rows.length!==paths.length)return null;
+  const seen=new Set();
+  for(const row of rows){
+    const m=/^(100644 blob|040000 tree) [0-9a-f]{40}\t([^\t\r\n]+)$/.exec(row);
+    if(!m||!paths.includes(m[2])||seen.has(m[2])||(m[1]==='040000 tree')!==(m[2]==='tests/helpers'))return null;
+    seen.add(m[2]);
+  }
+  return rows.sort().join('\n');
+}
+export function trustedGuideSurface(base,head,git){
+  git('merge-base','--is-ancestor',reviewedSurfaceBase,base);
+  const raw=git('diff','--no-renames','--name-status','-z',base,head).split('\0');
+  if(raw.pop()!==''||!raw.length||raw.length>8||raw.length%2)return false;
+  const changed=[],business=[],evidence=new Set(common);
+  for(let i=0;i<raw.length;i+=2){
+    const p=raw[i+1];if(raw[i]!=='M'||changed.includes(p))return false;
+    changed.push(p);
+    for(const rev of [base,head]){const row=git('ls-tree',rev,'--',p);if(!/^100644 blob [0-9a-f]{40}\t/.test(row)||!row.endsWith('\t'+p+'\n'))return false;}
+    if(p==='tutorial/tutorial.js')continue;
+    if(!Object.hasOwn(coverage,p))return false;
+    business.push(p);for(const t of coverage[p])evidence.add(t);
+    if(coverage[p].includes('tests/qa-local-search.browser.mjs'))searchDeps.forEach(t=>evidence.add(t));
+    if(coverage[p].includes('tests/music-storage.browser.mjs'))musicDeps.forEach(t=>evidence.add(t));
+    if(p==='chat/chat/chat-settings.html'||p==='chat/chat/group-play.html')evidence.add('tests/qa-chat-switch-copy.browser.test.mjs');
+  }
+  // The PR tutorial requirement must not be treated as a way to ship code.
+  if(!business.length||business.length>3||!changed.includes('tutorial/tutorial.js'))return false;
+  if(!pairedGuideDelta(git('show',base+':tutorial/tutorial.js'),git('show',head+':tutorial/tutorial.js')))return false;
+  const paths=[...evidence].sort(),expected=verifiedRows(git,reviewedSurfaceBase,paths);
+  if(!expected||![base,head].every(r=>verifiedRows(git,r,paths)===expected))return false;
+  if(business.includes('wallet/takeout.html'))return business.length===1&&exactTakeoutEdit(base,head,git,'040000 tree 84b3e3249bad9933d4817094e8ab380e694e656a');
+  // The reviewed product still classifies the exact before/after code. This
+  // only makes that classifier available; arbitrary JS or global CSS stays full.
+  return true;
+}

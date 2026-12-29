@@ -13,7 +13,7 @@ test('paired guide is one valid new catalogue record at the known insertion poin
     entry.replace('qa-pending','published'),entry.replace("'chat-settings'","'chat-settings','chat-settings'"),
     entry.replace("'对话设置'","labels.title"),entry.replace('用中文显示开关。','<i>内容</i>'),
     entry.replace('用中文显示开关。','x\\nY'),entry.replace("'对话设置'","'标题'+'标题'"),
-    entry.replace('用中文显示开关。','x'.repeat(200)),entry.replace("'qa-pending'","true")])
+    entry.replace('用中文显示开关。','x'.repeat(361)),entry.replace("'qa-pending'","true")])
       assert.equal(pairedGuideDelta(base,add(e)),false);
   for(const after of [add()+' ',add().replace('id:','key:'),base+entry])assert.equal(pairedGuideDelta(base,after),false);
 });

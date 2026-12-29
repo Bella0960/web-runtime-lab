@@ -1,5 +1,6 @@
 import {liveSha} from './qa-candidate-pull.mjs';
 import {reviewedPilotBase,exactTakeoutEdit} from './qa-takeout-review.mjs';
+import {trustedGuideSurface,reviewedSurfacePlan} from './qa-reviewed-surface-v4.mjs';
 import {execFileSync} from 'node:child_process';
 
 // Keep approval of both executable policy blobs on the controller side.
@@ -58,6 +59,7 @@ export function trustedScope(base, head, git) {
     const runner='scripts/qa-direct-release.mjs';
     const runnerRow=git('ls-tree',head,'--',runner);
     const third=runnerRow==='100644 blob '+thirdReview.get(runner)+'\t'+runner+'\n';
+    if(third && git('ls-tree',head,'--','scripts/qa-release-plan.mjs')==='100644 blob '+reviewedSurfacePlan+'\tscripts/qa-release-plan.mjs\n')return trustedGuideSurface(base,head,git);
     const next=third||runnerRow==='100644 blob '+secondReview.get(runner)+'\t'+runner+'\n';
     if(third)git('merge-base','--is-ancestor',reviewedPilotBase,base);
     for (const [path,id] of third?thirdReview:next?secondReview:reviewed) {

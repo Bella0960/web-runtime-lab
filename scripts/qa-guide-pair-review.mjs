@@ -9,7 +9,7 @@ export function pairedGuideDelta(oldText,newText){
   if(newText.slice(0,pos)!==oldText.slice(0,pos)||newText.slice(pos+extra)!==oldText.slice(pos))return false;
   const inserted=newText.slice(pos,pos+extra),ws='[ \\t\\r\\n]*';
   // Values exclude markup, escapes, line terminators and executable delimiters.
-  const words="[^'\"\\\\<>\\x00-\\x1f\\x7f{}\\[\\]\x60$&;\\u2028\\u2029]{1,180}";
+  const words="[^'\"\\\\<>\\x00-\\x1f\\x7f{}\\[\\]\x60$&;\\u2028\\u2029]{1,360}";
   const gid="'[a-z0-9][a-z0-9-]{0,79}'";
   const ls=(token,max)=>'\\['+ws+token+'(?:'+ws+','+ws+token+'){0,'+(max-1)+'}'+ws+'\\]';
   const tok=x=>ws+x+ws;
