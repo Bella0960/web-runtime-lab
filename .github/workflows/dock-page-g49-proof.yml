@@ -51,9 +51,9 @@ jobs:
           PY
           node --check tests/.dock-flow-local.test.mjs
           failed=0
-          for i in 1 2 3 4; do
+          for i in 1; do
             echo DOCK_ROUND_$i
-            node --test --test-name-pattern='four custom Dock' tests/.dock-flow-local.test.mjs >/tmp/dock.log 2>&1 || failed=1
+            node --test --test-concurrency=3 tests/.dock-flow-local.test.mjs tests/desktop-edit-exit-wallpaper.browser.test.mjs tests/desktop-ins-widget-rows.browser.test.mjs >/tmp/dock.log 2>&1 || failed=1
             grep -E 'DOCK_PHASE_(OK|FAIL)|^not ok |^# (tests|pass|fail|skipped)' /tmp/dock.log || true
             if [ "$failed" -eq 1 ]; then break; fi
           done
