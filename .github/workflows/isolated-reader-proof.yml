@@ -1,0 +1,22 @@
+name: Isolated controller WebKit observation contract
+on:
+  push:
+    branches: [diagnostic/webkit-reader-proof-1230]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Read-only controller contract tests, never dispatch release
+        run: |
+          set -euo pipefail
+          git clone -q --no-checkout https://github.com/Bella0960/web-runtime-lab.git source
+          cd source; git checkout -q --detach 1cab313e9ae5cb5aead758ccf74e99e0f3d55723
+          test "$(git rev-parse HEAD)" = '1cab313e9ae5cb5aead758ccf74e99e0f3d55723'
+          node --test tests/*.test.mjs >/tmp/control-tests.log 2>&1 || { grep -E '^not ok |^  error:|^  actual:|^  expected:|at .*tests/' /tmp/control-tests.log | cut -c1-200 | head -20; exit 1; }
+          grep -E '^# (tests|pass|fail|skipped)' /tmp/control-tests.log
