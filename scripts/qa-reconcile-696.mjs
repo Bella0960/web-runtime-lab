@@ -1,0 +1,104 @@
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {readFileSync} from 'node:fs';
+import {pathToFileURL} from 'node:url';
+
+// A single immutable failed post-upload job; never a generic failure override.
+export const RECOVERY = Object.freeze({
+  run:52624740365, job:162847931160,
+  controller:'613b75e50a50b0c344c0c9af942be5e586517a02',
+  candidate:'c0d70d8d291872aa3fdd75bb1a9406da5fb0e9dd',
+  sourceBlob:'32324f697bd70af7d9b6e5e251df975cd4303fcb',
+  oldVersion:'720c2c5d-67d4-44e0-96a8-a7c34537aebe',
+  version:'fd12d399-8aa2-4eee-9275-3cc88b695b7b',
+  core:'b8a8ad2f-0d85-483e-8658-a0c788c0b9c8',
+  deployed:'2026-12-29T22:37:53.390719Z'
+});
+const fail=()=>{throw Error('Exact recovery evidence not satisfied');};
+export function exactFailedRun(run,jobs){
+  const p=RECOVERY;
+  if(run.id!==p.run||run.head_sha!==p.controller||run.head_branch!=='main'||run.event!=='push'||run.status!=='completed'||run.conclusion!=='failure'||run.run_attempt!==1||run.path!=='.github/workflows/reusable-qa-request.yml')return false;
+  const expected=[[162847868842,'preflight','success'],[162847870733,'request-contract','skipped'],[p.job,'QA request '+p.candidate,'failure'],[162847933079,'Owner approval ${{ needs.preflight.outputs.sha }}','skipped'],[162862686460,'Full QA regression ${{ needs.preflight.outputs.sha }}','skipped']];
+  if(jobs.length!==expected.length||!expected.every(([id,name,conclusion])=>jobs.some(j=>j.id===id&&j.name===name&&j.status==='completed'&&j.conclusion===conclusion)))return false;
+  const release=jobs.find(j=>j.id===p.job), steps=release.steps;
+  const stepNames=['Set up job','Run actions/checkout@v4','Run actions/setup-node@v4','Public content guard','Recheck owner approval and exact candidate under release lock','Fetch public candidate source without cross-repository credentials','Validate candidate and approved branch without exposing private paths','Verify once without deployment credentials','Require full checks if recent regression is unresolved','Automatically select scope, validate and publish QA once','Write public scheduled publication receipt','Archive public scheduled publication receipt','Clear persisted private checkout credentials','Post Run actions/setup-node@v4','Post Run actions/checkout@v4','Complete job'];
+  const expectedStates=['success','success','success','success','skipped','success','success','skipped','success','failure','skipped','skipped','success','skipped','success','success'];
+  return steps?.length===stepNames.length&&steps.every((s,i)=>s.name===stepNames[i]&&s.conclusion===expectedStates[i]&&s.status==='completed');
+}
+export function exactFailedLog(log){
+  const p=RECOVERY;
+  if(typeof log!=='string'||!log.includes('Complete job name: QA request '+p.candidate)||!log.includes('EXPECTED_SHA: '+p.candidate))return false;
+  const records=[...log.matchAll(/^\S+ SEALED_QA_GATE:(\d+)\/(\d+):(start|pass|fail):(\d+)ms\r?$/gm)];
+  if(records.length!==102||!records.every((r,i)=>Number(r[1])===Math.floor(i/2)+1&&r[2]==='51'&&r[3]===(i%2?'pass':'start')&&(i%2?Number(r[4])>=0:r[4]==='0')))return false;
+  const ordered=['SEALED_QA_STAGE:preflight','SEALED_QA_STAGE:regression','SEALED_QA_STAGE:post-test-guard','SEALED_QA_STAGE:upload','Sanitized QA post-test safety category: other-guard','Error: Candidate validation stopped at post-test-safety-gate; private logs were withheld'].map(marker=>log.indexOf(marker));
+  return ordered.every((n,i)=>n>=0&&(!i||n>ordered[i-1]))&&ordered[2]>records.at(-1).index&&!log.includes('SEALED_QA_STAGE:origin-check')&&!log.includes('Isolated QA-only release passed its private safety and origin checks.');
+}
+export function exactReconciliationRun(run,jobs){
+  return run.head_branch==='main'&&run.actor?.login===run.repository?.owner?.login&&typeof run.actor?.login==='string'&&run.triggering_actor?.login===run.actor.login&&Date.parse(run.created_at)>Date.parse(RECOVERY.deployed)&&['push','workflow_dispatch'].includes(run.event)&&run.path==='.github/workflows/qa-reconcile-696.yml'&&run.status==='completed'&&run.conclusion==='success'&&run.run_attempt===1&&jobs.length===1&&jobs[0].name==='Exact read-only recovery proof'&&jobs[0].status==='completed'&&jobs[0].conclusion==='success'&&['Verify immutable prior failed release','Pin exact pretested source without deploy credentials','Verify exact live source and all read-only safety guards'].every(name=>jobs[0].steps?.filter(s=>s.name===name&&s.status==='completed'&&s.conclusion==='success').length===1);
+}
+const gh=p=>execFileSync('gh',['api','repos/'+process.env.GITHUB_REPOSITORY+'/'+p],{encoding:'utf8',stdio:'pipe',timeout:30000,maxBuffer:16000000});
+const git=(...args)=>execFileSync('git',args,{encoding:'utf8',stdio:'pipe',timeout:20000}).trim();
+function verifyHistory(){
+  const run=JSON.parse(gh('actions/runs/'+RECOVERY.run)), page=JSON.parse(gh('actions/runs/'+RECOVERY.run+'/attempts/1/jobs'));
+  assert.equal(page.total_count,page.jobs.length);
+  if(!exactFailedRun(run,page.jobs)||!exactFailedLog(gh('actions/jobs/'+RECOVERY.job+'/logs')))fail();
+  console.log('Immutable source job: all 51 gates passed in order, stopped after upload before origin proof.');
+}
+// Reuse the exact approved candidate's read-only guards, not a second weaker
+// copy. No candidate deployment/main entry point or child process is invoked.
+// The content-addressed source is fixed; any altered/missing section fails.
+async function verifyLive(){
+  const p=RECOVERY;
+  process.chdir('candidate');
+  assert.equal(git('rev-parse','HEAD'),p.candidate);
+  assert.equal(git('hash-object','scripts/qa-direct-release.mjs'),p.sourceBlob);
+  const source=readFileSync('scripts/qa-direct-release.mjs','utf8');
+  const slice=(start,end)=>{ const l=source.indexOf(start),r=source.indexOf(end,l);if(l<0||r<=l)fail();return source.slice(l,r); };
+  const names=['QA','CORE','FOUNDER','QA_DB','CORE_DB','QA_DO','CORE_DO','QA_SETUP_OPEN','QA_SETUP_CLOSED'];
+  const constants=names.map(n=>{const v=source.match(new RegExp('^const '+n+" = '[^']+';$",'m'));if(!v)fail();return v[0];}).join('\n');
+  const fragments=slice('async function readCurrentQaSource()', 'function preflightCheckout()')+slice('async function readOnlyFetch(', 'async function verifyCoreMaintenanceIsolation()');
+  const guards=new Function('assert','readFileSync','fetch','process',constants+'\n'+fragments+'\nreturn {QA,CORE,cloudflare,cloudflarePreflight,liveWorkerVersion,verifyWorkerPublicRoutes,qaHttpSmoke,verifyOwnerQaOrigin,readCurrentQaSource,verifyQaRuntimeVars,secretNames};')(assert,readFileSync,fetch,process);
+  const {QA,CORE,cloudflare,liveWorkerVersion,secretNames}=guards;
+  const versionPath=(name)=>'/workers/scripts/'+name+'/deployments';
+  const current=await cloudflare(versionPath(QA));
+  const deployments=current?.deployments??current;
+  assert.ok(Array.isArray(deployments)&&deployments.length>=2);
+  const checkDeploy=(d,id)=>d.source==='wrangler'&&d.versions?.length===1&&d.versions[0].version_id===id&&Number(d.versions[0].percentage)===100;
+  assert.ok(checkDeploy(deployments[0],p.version)&&checkDeploy(deployments[1],p.oldVersion));
+  assert.equal(deployments[0].created_on,p.deployed);
+  assert.deepEqual(await liveWorkerVersion(CORE),{versionId:p.core,source:'wrangler'});
+  assert.equal(await guards.readCurrentQaSource(),p.candidate);
+  const proof=await guards.cloudflarePreflight();
+  assert.equal(proof.coreInitialized,true);
+  await guards.verifyWorkerPublicRoutes();
+  const [old,active,settings]=await Promise.all([cloudflare('/workers/scripts/'+QA+'/versions/'+p.oldVersion),cloudflare('/workers/scripts/'+QA+'/versions/'+p.version),cloudflare('/workers/scripts/'+QA+'/settings')]);
+  assert.ok(Array.isArray(old.resources?.bindings)&&Array.isArray(active.resources?.bindings));
+  assert.deepEqual(secretNames({bindings:old.resources.bindings}),secretNames(settings));
+  assert.deepEqual(secretNames({bindings:active.resources.bindings}),secretNames(settings));
+  const config=JSON.parse(readFileSync('wrangler.qa.jsonc','utf8'));
+  guards.verifyQaRuntimeVars(settings.bindings,config.vars);
+  const binding=n=>settings.bindings.find(b=>b.name===n);
+  for(const expected of [config.ai,config.assets])assert.ok(expected?.binding);
+  assert.equal(binding(config.ai.binding)?.type,'ai');
+  assert.equal(binding(config.assets.binding)?.type,'assets');
+  assert.equal(binding(config.durable_objects.bindings[0].name)?.type,'durable_object_namespace');
+  assert.equal(binding(config.services[0].binding)?.service,CORE);
+  for(const [name,value] of Object.entries(config.vars))assert.equal(binding(name)?.text,value);
+  await guards.qaHttpSmoke(true);
+  await guards.verifyOwnerQaOrigin(p.candidate);
+  assert.deepEqual(await liveWorkerVersion(QA),{versionId:p.version,source:'wrangler'});
+  assert.deepEqual(await liveWorkerVersion(CORE),{versionId:p.core,source:'wrangler'});
+  console.log('Exact read-only recovery proof completed.');
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
+  try{
+    if(process.argv[2]==='history')verifyHistory();
+    else if(process.argv[2]==='live'){
+      // The original guards may print private account count summaries. Never
+      // allow those outputs or assertion operands into the public build log.
+      const output=console.log;console.log=()=>{};
+      try{await verifyLive();}finally{console.log=output;}
+      console.log('Exact live safety and origin proof passed.');
+    } else fail();
+  }catch{console.error('Exact recovery proof rejected; no deployment attempted.');process.exitCode=1;}
+}

@@ -322,3 +322,33 @@ test('a discovery-only red schedule does not replace actual regression evidence'
   assert.equal(check(poll,[{...jobs[0],steps:[]},...jobs.slice(1)]),false);
   assert.equal(check(poll,[{...jobs[0],steps:[...jobs[0].steps,{name:'unrecognized step',status:'completed',conclusion:'success'}]},...jobs.slice(1)]),false);
 });
+
+test('only exact post-upload failure with all 51 ordered sealed passes is recoverable',async()=>{
+ const {RECOVERY,exactFailedRun,exactFailedLog,exactReconciliationRun}=await import('../scripts/qa-reconcile-696.mjs');
+ const {clearHistory}=await import('../scripts/qa-regression-history.mjs');
+ const run={id:RECOVERY.run,head_sha:RECOVERY.controller,head_branch:'main',event:'push',status:'completed',conclusion:'failure',run_attempt:1,path:'.github/workflows/reusable-qa-request.yml'};
+ const jobs=[{"id":162847868842,"name":"preflight","status":"completed","conclusion":"success","steps":[{"name":"Set up job","status":"completed","conclusion":"success"},{"name":"Run actions/checkout@v4","status":"completed","conclusion":"success"},{"name":"Run actions/setup-node@v4","status":"completed","conclusion":"success"},{"name":"Validate immutable request","status":"completed","conclusion":"success"},{"name":"Pull exact candidate from successful source handoff","status":"completed","conclusion":"skipped"},{"name":"Post Run actions/setup-node@v4","status":"completed","conclusion":"success"},{"name":"Post Run actions/checkout@v4","status":"completed","conclusion":"success"},{"name":"Complete job","status":"completed","conclusion":"success"}]},{"id":162847870733,"name":"request-contract","status":"completed","conclusion":"skipped","steps":[]},{"id":162847931160,"name":"QA request c0d70d8d291872aa3fdd75bb1a9406da5fb0e9dd","status":"completed","conclusion":"failure","steps":[{"name":"Set up job","status":"completed","conclusion":"success"},{"name":"Run actions/checkout@v4","status":"completed","conclusion":"success"},{"name":"Run actions/setup-node@v4","status":"completed","conclusion":"success"},{"name":"Public content guard","status":"completed","conclusion":"success"},{"name":"Recheck owner approval and exact candidate under release lock","status":"completed","conclusion":"skipped"},{"name":"Fetch public candidate source without cross-repository credentials","status":"completed","conclusion":"success"},{"name":"Validate candidate and approved branch without exposing private paths","status":"completed","conclusion":"success"},{"name":"Verify once without deployment credentials","status":"completed","conclusion":"skipped"},{"name":"Require full checks if recent regression is unresolved","status":"completed","conclusion":"success"},{"name":"Automatically select scope, validate and publish QA once","status":"completed","conclusion":"failure"},{"name":"Write public scheduled publication receipt","status":"completed","conclusion":"skipped"},{"name":"Archive public scheduled publication receipt","status":"completed","conclusion":"skipped"},{"name":"Clear persisted private checkout credentials","status":"completed","conclusion":"success"},{"name":"Post Run actions/setup-node@v4","status":"completed","conclusion":"skipped"},{"name":"Post Run actions/checkout@v4","status":"completed","conclusion":"success"},{"name":"Complete job","status":"completed","conclusion":"success"}]},{"id":162847933079,"name":"Owner approval ${{ needs.preflight.outputs.sha }}","status":"completed","conclusion":"skipped","steps":[]},{"id":162862686460,"name":"Full QA regression ${{ needs.preflight.outputs.sha }}","status":"completed","conclusion":"skipped","steps":[]}];
+ const p=x=>({total_count:x.length,workflow_runs:x});
+ const check=(r=run,j=jobs,proof=()=>true)=>clearHistory(p([]),p([r]),999,id=>({total_count:j.length,jobs:j}),proof);
+ assert.equal(exactFailedRun(run,jobs),true);
+ assert.equal(check(),true);
+ assert.equal(check(run,jobs,()=>false),false);
+ for(const patch of [{id:123},{run_attempt:2},{head_sha:'a'.repeat(40)},{status:'in_progress'},{event:'schedule'}])assert.equal(check({...run,...patch}),false);
+ assert.equal(check(run,jobs.slice(1)),false);
+ const withNewFailure={...run,id:123};
+ assert.equal(clearHistory(p([]),p([withNewFailure,run]),999,()=>({total_count:jobs.length,jobs}),()=>true),false);
+ const lines=['t Complete job name: QA request '+RECOVERY.candidate,'t EXPECTED_SHA: '+RECOVERY.candidate,'t SEALED_QA_STAGE:preflight','t SEALED_QA_STAGE:regression'];
+ for(let i=1;i<=51;i++)lines.push('t SEALED_QA_GATE:'+i+'/51:start:0ms','t SEALED_QA_GATE:'+i+'/51:pass:100ms');
+ lines.push('t SEALED_QA_STAGE:post-test-guard','t SEALED_QA_STAGE:upload','t Sanitized QA post-test safety category: other-guard','t Error: Candidate validation stopped at post-test-safety-gate; private logs were withheld');
+ const log=lines.join('\n');assert.equal(exactFailedLog(log),true);
+ for(const broken of [log.replace('25/51:pass','25/51:fail'),log.replace('51/51:start:0ms','50/51:start:0ms'),log.replace('other-guard','unknown'),log+'\nt SEALED_QA_STAGE:origin-check',log.replace('EXPECTED_SHA: '+RECOVERY.candidate,'EXPECTED_SHA: '+sha),log.replace('t SEALED_QA_GATE:51/51:pass:100ms\n','')])assert.equal(exactFailedLog(broken),false);
+ const proofRun={head_branch:'main',event:'push',path:'.github/workflows/qa-reconcile-696.yml',status:'completed',conclusion:'success',run_attempt:1,actor:{login:'owner'},triggering_actor:{login:'owner'},repository:{owner:{login:'owner'}},created_at:'2026-12-29T22:45:00Z'};
+ const proofJobs=[{name:'Exact read-only recovery proof',status:'completed',conclusion:'success',steps:['Verify immutable prior failed release','Pin exact pretested source without deploy credentials','Verify exact live source and all read-only safety guards'].map(name=>({name,status:'completed',conclusion:'success'}))}];
+ assert.equal(exactReconciliationRun(proofRun,proofJobs),true);
+ for(const patch of [{head_branch:'feature'},{status:'in_progress'},{conclusion:'failure'},{run_attempt:2},{path:'other'},{event:'pull_request'}])assert.equal(exactReconciliationRun({...proofRun,...patch},proofJobs),false);
+ assert.equal(exactReconciliationRun(proofRun,[{...proofJobs[0],steps:proofJobs[0].steps.slice(0,-1)}]),false);
+ const workflow=readFileSync(new URL('../.github/workflows/qa-reconcile-696.yml',import.meta.url),'utf8');
+ assert.ok(workflow.includes("github.ref == 'refs/heads/main'"));
+ assert.match(workflow,/group: sealed-candidate/);
+ assert.doesNotMatch(workflow,/run-candidate|wrangler|npm ci|npm run build|: write/);
+});

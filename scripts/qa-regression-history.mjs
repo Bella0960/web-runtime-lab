@@ -3,6 +3,7 @@
 import {execFileSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 import {readFileSync} from 'node:fs';
+import {RECOVERY,exactFailedRun,exactReconciliationRun} from './qa-reconcile-696.mjs';
 
 // A discovery-only failed poll cannot have deployed or launched regression.
 // Match the complete known controller job graph; a renamed, new, missing or
@@ -22,7 +23,7 @@ function failedBeforeHandoff(run,jobs){
       (m[0].steps===null||Array.isArray(m[0].steps)&&m[0].steps.length===0);
   });
 }
-export function clearHistory(daily,requests,current,loadJobs){
+export function clearHistory(daily,requests,current,loadJobs,recovered=()=>false){
   const valid = data=>Number.isInteger(data?.total_count) && data.total_count>=0 &&
     Array.isArray(data.workflow_runs) && data.workflow_runs.length===Math.min(data.total_count,10);
   if(!valid(daily)||!valid(requests)||!Number.isSafeInteger(current))return false;
@@ -52,6 +53,8 @@ export function clearHistory(daily,requests,current,loadJobs){
     const jobs=jobsOf(run);
     if(run.conclusion!=='success'){
       if(failedBeforeHandoff(run,jobs))continue;
+      // Only this immutable recovery may substitute the completed safety proof.
+      if(run.id===RECOVERY.run&&exactFailedRun(run,jobs)&&recovered()===true)return true;
       return false;
     }
     const release=jobs.find(job=>job.steps?.some(step=>
@@ -64,11 +67,27 @@ export function clearHistory(daily,requests,current,loadJobs){
 }
 
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
-  const read=path=>JSON.parse(execFileSync('gh',['api','repos/'+process.env.GITHUB_REPOSITORY+'/actions/'+path],
+  const api=path=>JSON.parse(execFileSync('gh',['api','repos/'+process.env.GITHUB_REPOSITORY+'/'+path],
     {encoding:'utf8',stdio:'pipe',timeout:10000,maxBuffer:4000000}));
+  const read=path=>api('actions/'+path);
+  const jobsFor=id=>{const p=read('runs/'+id+'/jobs');if(p.total_count!==p.jobs?.length)throw Error('Incomplete recovery job history');return p.jobs;};
   try {
     const daily=JSON.parse(readFileSync(process.argv[2],'utf8'));
     const requests=read('workflows/reusable-qa-request.yml/runs?branch=main&per_page=10');
-    if(!clearHistory(daily,requests,Number(process.env.GITHUB_RUN_ID),id=>read('runs/'+id+'/jobs')))process.exitCode=1;
+    const recovered=()=>{
+      const page=read('workflows/qa-reconcile-696.yml/runs?branch=main&per_page=1');
+      const run=page.workflow_runs?.[0];
+      if(!run||!Number.isSafeInteger(run.id)||!exactReconciliationRun(run,jobsFor(run.id)))return false;
+      const current=process.env.GITHUB_SHA;
+      if(!/^[0-9a-f]{40}$/.test(current)||!/^[0-9a-f]{40}$/.test(run.head_sha))return false;
+      const comparison=api('compare/'+run.head_sha+'...'+current);
+      if(comparison.merge_base_commit?.sha!==run.head_sha)return false;
+      for(const path of ['.github/workflows/qa-reconcile-696.yml','scripts/qa-reconcile-696.mjs']){
+        const prev=api('contents/'+path+'?ref='+run.head_sha),now=api('contents/'+path+'?ref='+current);
+        if(prev.type!=='file'||now.type!=='file'||prev.sha!==now.sha)return false;
+      }
+      return true;
+    };
+    if(!clearHistory(daily,requests,Number(process.env.GITHUB_RUN_ID),id=>read('runs/'+id+'/jobs'),recovered))process.exitCode=1;
   }catch{process.exitCode=1;}
 }
