@@ -1,0 +1,81 @@
+name: Live QA full regression
+on:
+  schedule:
+    - cron: '37 19 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: qa-live-regression
+  cancel-in-progress: false
+
+jobs:
+  baseline:
+    if: >-
+      ${{ github.ref == 'refs/heads/main' && github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.pin.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - id: pin
+        name: Read canonical live source and avoid overlapping a release
+        env:
+          QA_RECEIPT_URL: ${{ vars.QA_RECEIPT_URL }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          active=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/reusable-qa-request.yml/runs?per_page=100" --jq '[.workflow_runs[] | select(.status!="completed" and .event!="pull_request")]|length')
+          if [[ "$active" != 0 ]]; then
+            echo 'Active QA request, deferring independent regression.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          node --input-type=module <<'JS'
+          import {liveSha} from './scripts/qa-candidate-pull.mjs';
+          import {appendFileSync} from 'node:fs';
+          const sha=await liveSha(process.env.QA_RECEIPT_URL);
+          appendFileSync(process.env.GITHUB_OUTPUT,'sha='+sha+'\n');
+          JS
+  regression:
+    needs: baseline
+    name: Full QA regression ${{ needs.baseline.outputs.sha }}
+    if: needs.baseline.outputs.sha != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Pin published candidate for credential-free regression
+        env:
+          CANDIDATE_SHA: ${{ needs.baseline.outputs.sha }}
+          SOURCE_REPOSITORY: ${{ secrets.CANDIDATE_REPOSITORY }}
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git clone --no-checkout --no-tags "https://github.com/$SOURCE_REPOSITORY.git" candidate
+          cd candidate
+          branch=$(git for-each-ref --points-at "$CANDIDATE_SHA" --format='%(refname:strip=3)' refs/remotes/origin | grep -E '^(integration|qa)/[a-zA-Z0-9/_-]+$' | sort | sed -n '1p')
+          test -n "$branch"
+          git switch -C "$branch" "$CANDIDATE_SHA"
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+      - name: Run full regression outside deployment lock
+        env:
+          QA_ADAPTIVE_RELEASE: '1'
+          QA_REQUIRE_FULL: '1'
+        run: node scripts/run-candidate.mjs verify
+      - if: failure()
+        run: echo '::error::Full regression failed. Hold promotion and review the published candidate before any further release.'
