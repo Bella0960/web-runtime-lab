@@ -1,4 +1,4 @@
-name: Isolated final font catalog and global size regressions
+name: Isolated final font default appearance and Apple load regression
 on:
   push:
     branches: [diagnostic/dreamtravel-675]
@@ -7,30 +7,27 @@ permissions:
 jobs:
   font:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 25
     steps:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Build exact candidate and unmodified visual baseline
+      - name: Build exact candidate and baseline
         run: |
           git clone --no-checkout https://github.com/Bella0960/q7v2k9n4x6r8.git candidate
-          git -C candidate fetch --no-tags origin e97319097e8288859bbe42d96df04a99e8585c16 1d295d3c16754c592e6ade858fb2d96f74dbc6ff
+          git -C candidate fetch --no-tags origin e5d32783ace9cbb91d3cedf5decc3e0ba256ce28 1d295d3c16754c592e6ade858fb2d96f74dbc6ff
           git -C candidate checkout --detach 1d295d3c16754c592e6ade858fb2d96f74dbc6ff
           cd candidate
           npm ci
           npm run build
           mv dist /tmp/font-baseline-dist
-          git checkout --detach e97319097e8288859bbe42d96df04a99e8585c16
+          git checkout --detach e5d32783ace9cbb91d3cedf5decc3e0ba256ce28
           npm run build
           npx playwright install --with-deps chromium webkit
-      - name: Actual font library and original font regressions
+      - name: Strict screenshot comparison and original WebKit font navigation
         working-directory: candidate
         run: |
-          ENGINE=chromium node tests/uploaded-font-library.browser.mjs
-          ENGINE=chromium node tests/font-save-reload.browser.mjs
-          ENGINE=chromium node tests/font-global-navigation.browser.mjs
-          ENGINE=chromium node tests/font-import-safety.browser.mjs
-          ENGINE=chromium node tests/settings-font-editor-placement.browser.mjs
           ENGINE=chromium FONT_BASELINE_DIST=/tmp/font-baseline-dist node tests/font-library-default-visual.browser.mjs
-          node --test --test-concurrency=1 tests/font-size-tabs.browser.test.mjs tests/font-global-coverage.test.mjs tests/font-runtime-performance.test.mjs tests/reading-paper-local-font.browser.test.mjs tests/workbench-font-restore.browser.test.mjs tests/store-font-lifecycle.test.mjs tests/theme-package-font.test.mjs
+          ENGINE=webkit FONT_BASELINE_DIST=/tmp/font-baseline-dist node tests/font-library-default-visual.browser.mjs
+          ENGINE=webkit node tests/font-global-navigation.browser.mjs
+          ENGINE=webkit node tests/uploaded-font-library.browser.mjs
