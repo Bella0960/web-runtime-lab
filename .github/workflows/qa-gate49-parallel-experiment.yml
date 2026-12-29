@@ -9,9 +9,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        concurrency: [1, 2]
+        concurrency: [2, 3, 4]
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 55
     steps:
       - uses: actions/setup-node@v4
         with:
@@ -19,14 +19,14 @@ jobs:
       - name: Build exact candidate with identical prerequisites
         run: |
           git clone --no-checkout https://github.com/Bella0960/q7v2k9n4x6r8.git candidate
-          git -C candidate fetch --no-tags origin dbe2f631e49d7457f96fbc0702a203ab52e22313
-          git -C candidate checkout --detach dbe2f631e49d7457f96fbc0702a203ab52e22313
+          git -C candidate fetch --no-tags origin 96213fcc929b4a159214a6f1d2b5dc1b4e17d948
+          git -C candidate checkout --detach 96213fcc929b4a159214a6f1d2b5dc1b4e17d948
           cd candidate
-          test "$(git rev-parse HEAD)" = "dbe2f631e49d7457f96fbc0702a203ab52e22313"
+          test "$(git rev-parse HEAD)" = "96213fcc929b4a159214a6f1d2b5dc1b4e17d948"
           npm ci --no-audit --no-fund >/tmp/install.log 2>&1
           npm run build >/tmp/build.log 2>&1
           npx playwright install --with-deps chromium webkit >/tmp/browser.log 2>&1
-          echo "EXACT_BUILD_OK dbe2f631e49d7457f96fbc0702a203ab52e22313"
+          echo "EXACT_BUILD_OK 96213fcc929b4a159214a6f1d2b5dc1b4e17d948"
           echo "CORES $(nproc)"
       - name: Run entire existing gate49 without deploy credentials
         working-directory: candidate
