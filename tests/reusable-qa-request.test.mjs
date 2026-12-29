@@ -169,3 +169,26 @@ test('ECO receipt rejects wrong candidate, old or unordered sizes, fake data and
     assert.throws(() => validateEcoPerformanceReceipt(receipt, sha), /ECO browser/);
   }
 });
+
+test('scoped release requires controller-approved policy and complete single-entry diff',async()=>{
+  const {trustedScope,allowScope}=await import('../scripts/qa-scope.mjs');
+  const head='b'.repeat(40);
+  const git=(cmd,...args)=>{
+    if(cmd==='ls-tree'){
+      const path=args.at(-1);
+      const id=path.endsWith('plan.mjs')?'d07d31196f99533ca9fa525140efe3a8a945dea8':'4c431fd0b50085d867534f99755132914b5ca792';
+      return '100644 blob '+id+'\t'+path+'\n';
+    }
+    if(cmd==='diff') return 'M\0games/css/cooking.css\0';
+  };
+  assert.equal(trustedScope(sha,head,git),true);
+  for(const base of [undefined,'',head]) assert.equal(trustedScope(base,head,git),false);
+  for(const diff of ['M\0shared/a.css\0','M\0music/music.html\0M\0sw.js\0','D\0library/library.html\0','M\0account/login.html\0','M\0tests/test.mjs\0']){
+    assert.equal(trustedScope(sha,head,(cmd,...args)=>cmd==='diff'?diff:git(cmd,...args)),false);
+  }
+  for(const blocked of ['ls-tree','merge-base','diff']){
+    assert.equal(trustedScope(sha,head,(cmd,...args)=>{if(cmd===blocked)throw Error();return git(cmd,...args)}),false);
+  }
+  assert.equal(await allowScope('.',undefined,false),false);
+  assert.equal(await allowScope('.','https://invalid.invalid',true),false);
+});
