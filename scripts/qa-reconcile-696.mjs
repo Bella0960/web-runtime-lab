@@ -25,23 +25,74 @@ export function exactFailedRun(run,jobs){
   const expectedStates=['success','success','success','success','skipped','success','success','skipped','success','failure','skipped','skipped','success','skipped','success','success'];
   return steps?.length===stepNames.length&&steps.every((s,i)=>s.name===stepNames[i]&&s.conclusion===expectedStates[i]&&s.status==='completed');
 }
-export function exactFailedLog(log){
+export function failedLogReason(log){
   const p=RECOVERY;
-  if(typeof log!=='string'||!log.includes('Complete job name: QA request '+p.candidate)||!log.includes('EXPECTED_SHA: '+p.candidate))return false;
+  if(typeof log!=='string'||!log.includes('Complete job name: QA request '+p.candidate)||!log.includes('EXPECTED_SHA: '+p.candidate))return 'log-candidate';
   const records=[...log.matchAll(/^\S+ SEALED_QA_GATE:(\d+)\/(\d+):(start|pass|fail):(\d+)ms\r?$/gm)];
-  if(records.length!==102||!records.every((r,i)=>Number(r[1])===Math.floor(i/2)+1&&r[2]==='51'&&r[3]===(i%2?'pass':'start')&&(i%2?Number(r[4])>=0:r[4]==='0')))return false;
+  if(records.length!==102)return 'log-gate-count';
+  if(!records.every((r,i)=>Number(r[1])===Math.floor(i/2)+1&&r[2]==='51'&&r[3]===(i%2?'pass':'start')&&(i%2?Number(r[4])>=0:r[4]==='0')))return 'log-gate-sequence';
   const ordered=['SEALED_QA_STAGE:preflight','SEALED_QA_STAGE:regression','SEALED_QA_STAGE:post-test-guard','SEALED_QA_STAGE:upload','Sanitized QA post-test safety category: other-guard','Error: Candidate validation stopped at post-test-safety-gate; private logs were withheld'].map(marker=>log.indexOf(marker));
-  return ordered.every((n,i)=>n>=0&&(!i||n>ordered[i-1]))&&ordered[2]>records.at(-1).index&&!log.includes('SEALED_QA_STAGE:origin-check')&&!log.includes('Isolated QA-only release passed its private safety and origin checks.');
+  if(!ordered.every((n,i)=>n>=0&&(!i||n>ordered[i-1]))||ordered[2]<=records.at(-1).index)return 'log-stage-sequence';
+  if(log.includes('SEALED_QA_STAGE:origin-check')||log.includes('Isolated QA-only release passed its private safety and origin checks.'))return 'log-conflicting-success';
+  return null;
 }
+export const exactFailedLog=log=>failedLogReason(log)===null;
 export function exactReconciliationRun(run,jobs){
   return run.head_branch==='main'&&run.actor?.login===run.repository?.owner?.login&&typeof run.actor?.login==='string'&&run.triggering_actor?.login===run.actor.login&&Date.parse(run.created_at)>Date.parse(RECOVERY.deployed)&&['push','workflow_dispatch'].includes(run.event)&&run.path==='.github/workflows/qa-reconcile-696.yml'&&run.status==='completed'&&run.conclusion==='success'&&run.run_attempt===1&&jobs.length===1&&jobs[0].name==='Exact read-only recovery proof'&&jobs[0].status==='completed'&&jobs[0].conclusion==='success'&&['Verify immutable prior failed release','Pin exact pretested source without deploy credentials','Verify exact live source and all read-only safety guards'].every(name=>jobs[0].steps?.filter(s=>s.name===name&&s.status==='completed'&&s.conclusion==='success').length===1);
 }
-const gh=p=>execFileSync('gh',['api','repos/'+process.env.GITHUB_REPOSITORY+'/'+p],{encoding:'utf8',stdio:'pipe',timeout:30000,maxBuffer:16000000});
 const git=(...args)=>execFileSync('git',args,{encoding:'utf8',stdio:'pipe',timeout:20000}).trim();
-function verifyHistory(){
-  const run=JSON.parse(gh('actions/runs/'+RECOVERY.run)), page=JSON.parse(gh('actions/runs/'+RECOVERY.run+'/attempts/1/jobs'));
-  assert.equal(page.total_count,page.jobs.length);
-  if(!exactFailedRun(run,page.jobs)||!exactFailedLog(gh('actions/jobs/'+RECOVERY.job+'/logs')))fail();
+const reasons=new Set(['history-input','run-api','run-json','jobs-api','jobs-json','job-shape','log-api','log-redirect','log-download','log-size','log-encoding','log-candidate','log-gate-count','log-gate-sequence','log-stage-sequence','log-conflicting-success']);
+class HistoryFailure extends Error{
+  constructor(reason){super('Exact immutable history proof rejected');this.reason=reasons.has(reason)?reason:'history-input';}
+}
+const reject=reason=>{throw new HistoryFailure(reason);};
+async function secureFetch(fetcher,url,options,reason){
+  try{return await fetcher(url,{...options,signal:AbortSignal.timeout(20000)});}
+  catch{reject(reason);}
+}
+async function boundedText(response){
+  if(Number(response.headers.get('content-length'))>16000000||!response.body)reject('log-size');
+  const reader=response.body.getReader(),decoder=new TextDecoder('utf-8',{fatal:true});
+  let text='',size=0;
+  try{
+    while(true){
+      const {done,value}=await reader.read();
+      if(done)break;
+      size+=value.byteLength;
+      if(size>16000000){await reader.cancel();reject('log-size');}
+      text+=decoder.decode(value,{stream:true});
+    }
+    return text+decoder.decode();
+  }catch(error){if(error instanceof HistoryFailure)throw error;reject('log-encoding');}
+}
+export async function readExactHistory({repository,token,fetcher=fetch}){
+  if(!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository||'')||typeof token!=='string'||!token)reject('history-input');
+  const base='https://api.github.com/repos/'+repository+'/actions/';
+  const headers={authorization:'Bearer '+token,accept:'application/vnd.github+json','x-github-api-version':'2022-11-28','user-agent':'exact-readonly-recovery'};
+  const request=(path,reason)=>secureFetch(fetcher,base+path,{method:'GET',headers,redirect:'manual',cache:'no-store'},reason);
+  const json=async(path,phase)=>{
+    const response=await request(path,phase+'-api');
+    if(response.status!==200)reject(phase+'-api');
+    try{return JSON.parse(await boundedText(response));}catch{reject(phase+'-json');}
+  };
+  const run=await json('runs/'+RECOVERY.run,'run');
+  const page=await json('runs/'+RECOVERY.run+'/attempts/1/jobs','jobs');
+  if(!Array.isArray(page.jobs)||page.total_count!==page.jobs.length||!exactFailedRun(run,page.jobs))reject('job-shape');
+  let response=await request('jobs/'+RECOVERY.job+'/logs','log-api');
+  if([301,302,303,307,308].includes(response.status)){
+    let location;
+    try{location=new URL(response.headers.get('location'));}catch{reject('log-redirect');}
+    if(location.protocol!=='https:'||location.username||location.password)reject('log-redirect');
+    // The authenticated API issues a temporary read-only log URL. Strip
+    // authorization on the download, never print the location or its query.
+    response=await secureFetch(fetcher,location.href,{method:'GET',redirect:'error',cache:'no-store'},'log-download');
+    if(response.status!==200)reject('log-download');
+  }else if(response.status!==200)reject('log-api');
+  const reason=failedLogReason(await boundedText(response));
+  if(reason)reject(reason);
+}
+async function verifyHistory(){
+  await readExactHistory({repository:process.env.GITHUB_REPOSITORY,token:process.env.GH_TOKEN});
   console.log('Immutable source job: all 51 gates passed in order, stopped after upload before origin proof.');
 }
 // Reuse the exact approved candidate's read-only guards, not a second weaker
@@ -92,7 +143,7 @@ async function verifyLive(){
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   try{
-    if(process.argv[2]==='history')verifyHistory();
+    if(process.argv[2]==='history')await verifyHistory();
     else if(process.argv[2]==='live'){
       // The original guards may print private account count summaries. Never
       // allow those outputs or assertion operands into the public build log.
@@ -100,5 +151,5 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
       try{await verifyLive();}finally{console.log=output;}
       console.log('Exact live safety and origin proof passed.');
     } else fail();
-  }catch{console.error('Exact recovery proof rejected; no deployment attempted.');process.exitCode=1;}
+  }catch(error){if(error instanceof HistoryFailure)console.error('Immutable history category: '+error.reason);console.error('Exact recovery proof rejected; no deployment attempted.');process.exitCode=1;}
 }
