@@ -1,0 +1,88 @@
+name: Isolated scoped policy contract on real Git objects
+on:
+  push:
+    branches: [diagnostic/takeout-proven-scope-1230]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Verify controller, guard and baseline-to-head agreement, no deployment
+        run: |
+          set -euo pipefail
+          git clone -q --no-checkout https://github.com/Bella0960/web-runtime-lab.git controller
+          git -C controller checkout -q --detach f3e3f5ec348b3d2925ba2451e97c5eaea4515301
+          test "$(git -C controller rev-parse HEAD)" = 'f3e3f5ec348b3d2925ba2451e97c5eaea4515301'
+          (cd controller && npm run build >/tmp/build.log 2>&1 && node --test tests/*.test.mjs >/tmp/contract.log 2>&1) || { grep -E '^not ok|^  error|^  actual|^  expected|at .*tests/' /tmp/contract.log | cut -c1-200 | head -18 || true; exit 1; }
+          grep -E '^# (tests|pass|fail|skipped)' /tmp/contract.log
+          # Public guard source checks run in the same single-commit history shape as Actions checkout.
+          git init -q guarded && git -C guarded fetch -q --depth=1 ../controller f3e3f5ec348b3d2925ba2451e97c5eaea4515301
+          git -C guarded checkout -q --detach FETCH_HEAD && (cd guarded && npm run check:public)
+          git clone -q --no-checkout https://github.com/Bella0960/q7v2k9n4x6r8.git product
+          git -C product checkout -q --detach a5f6939dd5488907084d7955b160c2c772a37908
+          node --input-type=module - <<'NODE'
+          import assert from 'node:assert/strict';
+          import {execFileSync} from 'node:child_process';
+          import {mkdtempSync} from 'node:fs';
+          import {tmpdir} from 'node:os';
+          import {resolve,join} from 'node:path';
+          import {pathToFileURL} from 'node:url';
+          const root=process.cwd(),candidate=resolve(root,'product');
+          const {trustedScope,allowScope}=await import(pathToFileURL(resolve(root,'controller/scripts/qa-scope.mjs')));
+          process.chdir(candidate);
+          const {getReleasePlan}=await import(pathToFileURL(resolve(candidate,'scripts/qa-release-plan.mjs')));
+          const anchor='a5f6939dd5488907084d7955b160c2c772a37908',prev='3d425437c963a5f0d86c35ea8b2c9a183afa4da4',p='wallet/takeout.html';
+          const git=(...args)=>execFileSync('git',args,{encoding:'utf8',stdio:['ignore','pipe','pipe']});
+          assert.equal(git('rev-parse','HEAD').trim(),anchor);
+          const original=git('show',anchor+':'+p);
+          function commit(parent,changes){
+            const index=join(mkdtempSync(join(tmpdir(),'qa-local-index-')),'index');
+            const env={...process.env,GIT_INDEX_FILE:index,GIT_AUTHOR_NAME:'synthetic fixture',GIT_COMMITTER_NAME:'synthetic fixture',GIT_AUTHOR_EMAIL:'fixture@example.invalid',GIT_COMMITTER_EMAIL:'fixture@example.invalid'};
+            const g=(args,input)=>execFileSync('git',args,{input,encoding:'utf8',env,stdio:['pipe','pipe','pipe']}).trim();
+            g(['read-tree',parent]);
+            for(const [name,fn,mode='100644'] of changes){
+              const before=git('show',parent+':'+name);
+              const after=fn(before);assert.notEqual(after,before);
+              const blob=g(['hash-object','-w','--stdin'],after);
+              g(['update-index','--add','--cacheinfo',mode+','+blob+','+name]);
+            }
+            return g(['commit-tree',g(['write-tree']),'-p',parent,'-m','disposable route contract']);
+          }
+          const text=s=>s.replace('<small>TAKEOUT</small>','<small>点餐</small>'),
+            gap=s=>s.replace('.shop-list { padding: 0 20px; display: flex; flex-direction: column; gap: 12px; }','.shop-list { padding: 0 20px; display: flex; flex-direction: column; gap: 14px; }');
+          let checks=0;
+          function expect(yes,base,head){
+            assert.equal(trustedScope(base,head,git),yes);checks++;
+            if(yes){
+              process.env.QA_TRUSTED_SCOPE='1';
+              const plan=getReleasePlan(base,head);
+              assert.equal(plan.mode,'presentation');
+              assert.deepEqual(plan.tests,['takeout-add-button.browser.mjs','wallet-transaction.browser.mjs','chat-reply-bubbles-browser.mjs']);
+              delete process.env.QA_TRUSTED_SCOPE;
+              assert.equal(getReleasePlan(base,head).mode,'standard','wallet stays full without a trusted decision');
+            }
+          }
+          expect(false,prev,anchor);
+          const v=commit(anchor,[[p,text]]);
+          expect(true,anchor,v);expect(true,v,commit(v,[[p,gap]]));expect(true,anchor,commit(anchor,[[p,s=>gap(text(s))]]));
+          for(const bad of [s=>s.replace('确认订单','确认新的订单'),s=>s.replace('const SHOPS = [','const SHOPS  = ['),s=>s.replace('gap: 12px','gap: 24px'),s=>s+'\n',
+           s=>s.replace(/<style>/,'<style media="screen">')]){
+            expect(false,anchor,commit(anchor,[[p,bad]]));
+          }
+          for(const path of ['wallet/js/wallet-ledger.js','shared/js/phone/phone_storage.js','scripts/qa-release-plan.mjs','tests/takeout-add-button.browser.mjs','diary/diary.html']){
+            expect(false,anchor,commit(anchor,[[p,text],[path,s=>s+'\n']]));
+          }
+          for(const path of ['chat/date/date.html','chat/call/voice-call.html','chat/call/video-call.html','theme-studio/workbench.html'])expect(false,anchor,commit(anchor,[[path,s=>s+'\n']]));
+          for(const path of ['scripts/qa-direct-release.mjs','scripts/qa-release-plan.mjs','scripts/qa-timings.mjs','scripts/qa-install-webkit.mjs','package.json','package-lock.json','tests/desktop-icon-geometry.browser.mjs','tests/helpers/pwa-built-server.mjs']){
+           const drift=commit(anchor,[[path,s=>s+'\n']]);expect(false,drift,commit(drift,[[p,text]]));
+          }
+          const drift=commit(anchor,[[p,s=>s.replace('const SHOPS = [','const SHOPS  = [')]]);expect(false,drift,commit(drift,[[p,text]]));
+          assert.equal(await allowScope(candidate,null,false),false);assert.equal(await allowScope(candidate,'unused',true),false);
+          console.log('REAL_GIT_POLICY_PASS',checks,'product=unchanged','legacy-wallet=full','target=three-checks','no-deployment');
+          
+          NODE
