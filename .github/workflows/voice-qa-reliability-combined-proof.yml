@@ -1,0 +1,48 @@
+name: Isolated combined voice and QA reliability
+on:
+  push:
+    branches: [diagnostic/voice-qa-reliability-1230]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 28
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Build exact combined candidate and provision required browsers
+        run: |
+          set -euo pipefail
+          git clone -q --no-checkout https://github.com/Bella0960/q7v2k9n4x6r8.git candidate
+          cd candidate
+          git checkout -q --detach 857bb448e392e45211a06b8921c7c6d12c5e0085
+          test "$(git rev-parse HEAD)" = '857bb448e392e45211a06b8921c7c6d12c5e0085'
+          npm ci --no-audit --no-fund >/tmp/install.log 2>&1
+          npm run build >/tmp/build.log 2>&1
+          echo EXACT_BUILD_OK 857bb448e392e45211a06b8921c7c6d12c5e0085
+          node node_modules/playwright/cli.js install --with-deps chromium >/tmp/chromium.log 2>&1
+          node scripts/qa-install-webkit.mjs 2>&1 | grep -E '^QA_WEBKIT_(PROVISION|INSTALL_ATTEMPT):'
+          echo ACTUAL_GATE_38_OK
+      - name: Combined candidate contracts and real dual-engine behavior
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          failed=0
+          node --test tests/qa-webkit-install-timeout.test.mjs tests/qa-webkit-provision-phases.test.mjs tests/mao-social-approval.test.mjs tests/qa-release-live-version.test.mjs tests/qa-release-plan.test.mjs tests/r21-outgoing-voice-durability.browser.test.mjs tests/r21-five-bubble-dialect.browser.test.mjs tests/r21-cantonese-translation.browser.test.mjs tests/r21-stop-live.browser.mjs >/tmp/combined.log 2>&1 || failed=1
+          grep -E 'VOICE_DURABLE_OK|MULTI_BUBBLE_OK|RELOAD_OK|RECOVERY_OK|^not ok |^  (error|actual|expected):|at .*tests/|^# (tests|pass|fail|cancelled|skipped|todo)' /tmp/combined.log | cut -c1-280 || true
+          for engine in chromium webkit; do
+            for test in chat-r21-detail.browser.mjs takeout-add-button.browser.mjs theme-studio-browser.mjs; do
+              if ENGINE="$engine" DETAIL_PROBE_ENGINE="$engine" STUDIO_PROBE_ENGINE="$engine" TAKEOUT_PROBE_ENGINE="$engine" node tests/$test >/tmp/focused.log 2>&1; then
+                echo "PROOF_OK $test $engine"
+              else
+                echo "PROOF_FAILED $test $engine"
+                grep -E 'AssertionError|TimeoutError|locator\.|waiting for |at .*tests/|Expected|actual:|expected:|^FAIL|^Error:|^TypeError' /tmp/focused.log | cut -c1-300 | head -20 || true
+                failed=1
+              fi
+            done
+          done
+          node tests/admin-cloud-ios-webkit.mjs >/tmp/actual39.log 2>&1 && echo ACTUAL_GATE_39_OK || failed=1
+          ADMIN_BROWSER=webkit node tests/admin-center-editorial.browser.mjs >/tmp/actual40.log 2>&1 && echo ACTUAL_GATE_40_OK || failed=1
+          exit "$failed"
