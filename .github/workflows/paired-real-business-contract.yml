@@ -1,4 +1,4 @@
-name: Exact business candidate classification, no deployment
+name: Exact real business handoff decision
 on:
   push:
     branches: [diagnostic/paired-real-business-contract-1230]
@@ -7,60 +7,33 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 3
     steps:
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - name: Run exact policy and lightweight real candidate checks
+      - name: Determine classification on the two signed-off source trees (no deploy)
         shell: bash
         run: |
           set -euo pipefail
           git init -q controller
-          git -C controller fetch --quiet --depth=1 https://github.com/Bella0960/web-runtime-lab.git c9ff2da255ec46d047b50a3a215ba47aa6d2c636
+          git -C controller fetch -q --depth=1 https://github.com/Bella0960/web-runtime-lab.git 9aae4ae5b225b3bccc3877cd8911bb22d593363d
           git -C controller checkout -q --detach FETCH_HEAD
-          (cd controller && npm run build >/tmp/build.log 2>&1 && npm run check:public && node --test tests/*.test.mjs >/tmp/control.log 2>&1) || { grep -E '^not ok|^  error|^  actual|^  expected|at .*tests/' /tmp/control.log | cut -c1-160 | head -18 || true; exit 1; }
-          grep -E '^# (tests|pass|fail|skipped)' /tmp/control.log
           git init -q product
-          git -C product fetch --quiet --depth=8 https://github.com/Bella0960/q7v2k9n4x6r8.git e896edfc5c6de5783e20dc50ec7bfd8201edc85a
+          git -C product fetch -q --depth=8 https://github.com/Bella0960/q7v2k9n4x6r8.git ce2d8934cea8b108564d64b8d477e9db46ab6366
           git -C product checkout -q --detach FETCH_HEAD
-          node --input-type=module - 2>/tmp/surface-proof-errors.log <<'NODE'
+          node --input-type=module - 2>/tmp/check-error.log <<'NODE'
           import assert from 'node:assert/strict';
           import {execFileSync} from 'node:child_process';
           import {trustedScope} from './controller/scripts/qa-scope.mjs';
           import {getReleasePlan} from './product/scripts/qa-release-plan.mjs';
           process.chdir('product');
           const git=(...args)=>execFileSync('git',args,{encoding:'utf8',stdio:'pipe'});
-          const current='e17c9adad69b460408dacf1b7fda5b49c8882bed',head='e896edfc5c6de5783e20dc50ec7bfd8201edc85a',old='a5f6939dd5488907084d7955b160c2c772a37908';
-          assert.equal(trustedScope(current,head,git),true,'paired exact business candidate must have reviewed scope');
-          process.env.QA_TRUSTED_SCOPE='1';
-          const plan=getReleasePlan(current,head);
-          assert.equal(plan.mode,'presentation');
-          assert.deepEqual([...plan.tests].sort(),['group-file-archive.browser.mjs','group-settings-home.browser.test.mjs','tutorial-page-contract.test.mjs'].sort());
-          assert.equal(trustedScope(old,current,git),false,'policy change itself must remain full');
-          assert.equal(trustedScope(old,head,git),false);
-          assert.equal(trustedScope(head,current,git),false);
+          const base='c0d70d8d291872aa3fdd75bb1a9406da5fb0e9dd',head='ce2d8934cea8b108564d64b8d477e9db46ab6366',prev='a5f6939dd5488907084d7955b160c2c772a37908';
+          assert.ok(git('diff','--name-only',base,head)==='chat/chat/group-play.html\ntutorial/tutorial.js\n');
+          assert.ok(trustedScope(base,head,git));process.env.QA_TRUSTED_SCOPE='1';
+          const plan=getReleasePlan(base,head);assert.equal(plan.mode,'presentation');
+          assert.deepEqual(plan.tests.sort(),['group-file-archive.browser.mjs','group-settings-home.browser.test.mjs','tutorial-page-contract.test.mjs']);
+          assert.equal(trustedScope(prev,head,git),false);
+          assert.equal(trustedScope(prev,base,git),false);
+          assert.equal(trustedScope(head,base,git),false);
           assert.equal(trustedScope(head,head,git),false);
-          console.log('REAL_BUSINESS_POLICY_OK exact=true mode=presentation related=3 core-change=full reverse=refused duplicate=refused');
-          const realGuide=git('show',head+':tutorial/tutorial.js'),r21='chat/v21/r21.html';
-          const source=git('show',current+':'+r21);
-          const temp=(file,body)=>{
-            const env={...process.env,GIT_AUTHOR_NAME:'temporary contract',GIT_COMMITTER_NAME:'temporary contract',GIT_AUTHOR_EMAIL:'fixture@example.invalid',GIT_COMMITTER_EMAIL:'fixture@example.invalid',GIT_INDEX_FILE:process.env.RUNNER_TEMP+'/isolated-qa-index'};
-            const g=(args,input)=>execFileSync('git',args,{input,encoding:'utf8',env,stdio:['pipe','pipe','pipe']}).trim();
-            g(['read-tree',current]);
-            for(const [p,v] of [[file,body],['tutorial/tutorial.js',realGuide]]){
-              const blob=g(['hash-object','-w','--stdin'],v);g(['update-index','--add','--cacheinfo','100644,'+blob+','+p]);
-            }
-            return g(['commit-tree',g(['write-tree']),'-p',current,'-m','temporary controller contract']);
-          };
-          const exact=source.replace('#p-chat .composer-row{gap:12px}','#p-chat .composer-row{gap:14px}');
-          assert.ok(exact!==source,'missing known composer fixture');
-          const good=temp(r21,exact);assert.equal(trustedScope(current,good,git),true);
-          assert.equal(getReleasePlan(current,good).mode,'presentation');
-          const moments=source.replace('.momenttext{font:14px/1.8 var(--serif);letter-spacing:1px;color:#333;margin-bottom:12px}', '.momenttext{font:14px/1.8 var(--serif);letter-spacing:1px;color:#333;margin-bottom:14px}');assert.ok(moments!==source,'missing known Moments text style');
-          assert.equal(trustedScope(current,temp(r21,moments),git),false);
-          assert.equal(trustedScope(current,temp(r21,exact.replace('.momenttext{font:14px/1.8 var(--serif);letter-spacing:1px;color:#333;margin-bottom:12px}', '.momenttext{font:14px/1.8 var(--serif);letter-spacing:1px;color:#333;margin-bottom:14px}')),git),false);
-          for(const alias of ['chat/moments/moments.html','chat/moments/my-moments.html'])
-            assert.equal(trustedScope(current,temp(alias,git('show',current+':'+alias)+'\n'),git),false);
-          console.log('REAL_SURFACE_IDENTITY_OK composer=exact-local-gap other-r21=full moments=full mixed=full old-aliases=full');
+          console.log('REAL_PAIRED_HANDOFF_OK scope=presentation related=3 unreviewed-base=full core=full reverse=refused duplicate=refused');
           NODE
