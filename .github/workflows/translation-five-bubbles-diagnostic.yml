@@ -40,10 +40,10 @@ jobs:
           s=s.replace(key,"defaultTextSnow:false,onRequest:async({route,body,requests})=>{if(requests.length<=11)return false;console.log('EXTRA_REQUEST '+engine+' '+JSON.stringify({number:requests.length,stream:body.stream,translation:String(body.messages?.[0]?.content||'').includes('翻译引擎'),last:String(body.messages?.at(-1)?.content||'').slice(0,100)}));await route.fulfill({status:503,headers:{'Access-Control-Allow-Origin':'*','Content-Type':'application/json'},body:JSON.stringify({error:{message:'Unexpected synthetic request after eleven'}})});return true;},characters:")
           key="    await page.reload();"
           assert s.count(key)==1
-          s=s.replace(key,"    console.log('BEFORE_RELOAD '+engine+' '+requests.length);\\n"+key+"\\n    console.log('AFTER_RELOAD '+engine+' '+requests.length);")
+          s=s.replace(key,"    console.log('BEFORE_RELOAD '+engine+' '+requests.length);\n"+key+"\n    console.log('AFTER_RELOAD '+engine+' '+requests.length);")
           key="    assert.equal(requests.length,11);"
           assert s.count(key)==1
-          s=s.replace(key,"    console.log('RELOAD_DIAGNOSTIC '+engine+' '+JSON.stringify({requests:requests.length,boxes:await page.locator('#chatStream .r13-trans-box').count(),history:await page.evaluate(()=>JSON.parse(localStorage.chat_history_A||'[]').filter(m=>m.translation).length)}));\\n"+key)
+          s=s.replace(key,"    console.log('RELOAD_DIAGNOSTIC '+engine+' '+JSON.stringify({requests:requests.length,boxes:await page.locator('#chatStream .r13-trans-box').count(),history:await page.evaluate(()=>JSON.parse(localStorage.chat_history_A||'[]').filter(m=>m.translation).length)}));\n"+key)
           p.write_text(s)
           PY
           set +e
