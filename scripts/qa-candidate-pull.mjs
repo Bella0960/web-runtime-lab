@@ -160,7 +160,7 @@ export async function requestLiveReceipt(url, fetchImpl = fetch, httpsImpl = req
   }, fetchImpl, httpsImpl);
 }
 
-async function liveSha(url) {
+export async function liveSha(url) {
   requireValid(createHash('sha256').update(url ?? '').digest('hex') === originDigest, 'Fixed QA receipt URL is missing or invalid.');
   const response = await requestLiveReceipt(url);
   requireValid(response.ok, 'Live QA receipt is unavailable (HTTP ' + response.status + ').');

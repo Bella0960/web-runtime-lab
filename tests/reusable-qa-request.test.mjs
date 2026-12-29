@@ -192,3 +192,14 @@ test('scoped release requires controller-approved policy and complete single-ent
   assert.equal(await allowScope('.',undefined,false),false);
   assert.equal(await allowScope('.','https://invalid.invalid',true),false);
 });
+
+test('scope reader refuses a noncanonical origin before sending a request',async()=>{
+  const {allowScope}=await import('../scripts/qa-scope.mjs');
+  const original=globalThis.fetch;
+  let called=false;
+  try {
+    globalThis.fetch=()=>{called=true;throw Error('unexpected network call')};
+    assert.equal(await allowScope('.','https://other.invalid/receipt',false),false);
+    assert.equal(called,false);
+  } finally {globalThis.fetch=original}
+});
