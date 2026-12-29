@@ -1,5 +1,5 @@
 // Execute an isolated, credential-scoped validation without exposing source logs.
-import {allowScope} from './qa-scope.mjs';
+import {allowScope,timingReader} from './qa-scope.mjs';
 import {appendFileSync} from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, readSync, statSync, openSync, closeSync, unlinkSync, realpathSync } from 'node:fs';
@@ -8,7 +8,7 @@ import { assertApprovedQaTarget } from './qa-target-guard.mjs';
 import { validateEcoPerformanceReceipt } from './eco-performance-receipt.mjs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 
 const mode = process.argv[2] || 'verify';
 if (mode !== 'verify' && mode !== 'release') {
@@ -42,6 +42,12 @@ else delete environment.SEALED_QA_GATE_FD;
 const scoped = await allowScope(source,environment.QA_RECEIPT_URL,environment.QA_REQUIRE_FULL==='1');
 environment.QA_TRUSTED_SCOPE = scoped ? '1' : '0';
 environment.QA_REQUIRE_FULL = scoped ? '0' : '1';
+const knownTests=new Set();
+const inventory=spawnSync('git',['ls-files','-z','--','tests'],{cwd:source,encoding:'utf8'});
+if(inventory.status===0)for(const path of inventory.stdout.split('\0')){
+  if(path.endsWith('.test.mjs'))knownTests.add(createHash('sha256').update(path).digest('hex').slice(0,16));
+}
+const timings=timingReader(knownTests,line=>console.log(line));
 const progressRows=[];
 const stageRows=[];
 const started=performance.now();
@@ -152,7 +158,9 @@ try {
           const count = readSync(reader, data, 0, data.length, offset);
           if (!count) break;
           offset += count;
-          const input = carry + data.subarray(0, count).toString('utf8');
+          const chunk=data.subarray(0,count).toString('utf8');
+          timings(chunk);
+          const input = carry + chunk;
           if(plan==='unknown'){
             const detected=input.match(/^QA_TEST_PLAN:(standard|presentation|module)\r?\n/m);
             if(detected){plan=detected[1];console.log('QA plan '+plan);}

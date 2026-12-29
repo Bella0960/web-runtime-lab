@@ -224,3 +224,32 @@ test('regression history can only raise release risk and never grants deployment
   assert.match(guard,/QA_REQUIRE_FULL=1/);
   assert.doesNotMatch(guard,/QA_REQUIRE_FULL=0|DEPLOY_TOKEN|run-candidate/);
 });
+
+test('second policy permits reviewed adjacent pages only with identical pinned policy and regular files',async()=>{
+  const {trustedScope}=await import('../scripts/qa-scope.mjs');
+  const head='b'.repeat(40);
+  let diff='M\0chat/v21/r21.html\0M\0chat/v21/home.html\0';
+  const ids={'scripts/qa-direct-release.mjs':'dde633e45bcbc0b7e64c6d76131fc83c537fc89b',
+    'scripts/qa-release-plan.mjs':'14faf233c141133a9c4cdf88f8b39a2bebe691db',
+    'scripts/qa-timings.mjs':'4ffd439d0466dba43fd361e342167a7ad54d8c03'};
+  let mode='100644';
+  const git=(cmd,...args)=>{
+    const path=args.at(-1);
+    if(cmd==='diff')return diff;
+    if(cmd==='ls-tree')return (ids[path]?'100644':mode)+' blob '+(ids[path]||sha)+'\t'+path+'\n';
+  };
+  assert.equal(trustedScope(sha,head,git),true);
+  mode='120000';assert.equal(trustedScope(sha,head,git),false);
+  mode='100644';diff+='M\0shared/js/runtime.js\0';assert.equal(trustedScope(sha,head,git),false);
+  diff='M\0chat/v21/home.html\0';
+  ids['scripts/qa-release-plan.mjs']=head;
+  assert.equal(trustedScope(sha,head,git),false);
+});
+
+test('profile stream accepts only known numeric timing and fixed install outcomes',async()=>{
+  const {timingReader}=await import('../scripts/qa-scope.mjs');
+  const output=[],read=timingReader(new Set(['a'.repeat(16)]),x=>output.push(x));
+  read('private\n# QA_TIME:FILE:aaaaaaaa');
+  read('aaaaaaaa:1:200\n# QA_TIME:CASE:bbbbbbbbbbbbbbbb:1:4\nQA_WEBKIT_INSTALL_ATTEMPT:2:success\nQA_WEBKIT_INSTALL_ATTEMPT:1:other\n');
+  assert.deepEqual(output,['QA_TIME:FILE:aaaaaaaaaaaaaaaa:1:200','QA_WEBKIT_INSTALL_ATTEMPT:2:success']);
+});
