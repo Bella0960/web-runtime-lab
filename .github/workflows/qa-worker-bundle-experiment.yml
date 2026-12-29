@@ -1,0 +1,19 @@
+name: Isolated Worker bundle replay experiment
+on:
+  push:
+    branches: [experiment/qa-worker-bundle-1229]
+permissions:
+  contents: read
+jobs:
+  worker-replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Compare Worker dry-run bundle and replay without deployment
+        run: python3 experiments/qa-worker-bundle.py
