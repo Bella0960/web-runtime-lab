@@ -299,9 +299,7 @@ test('a discovery-only red schedule does not replace actual regression evidence'
   const release={name:'QA request known',conclusion:'success',steps:[{name:'Automatically select scope, validate and publish QA once',conclusion:'success'}]};
   const regression={name:'Full QA regression known',conclusion:'success'};
   const suffix=' ${{ needs.preflight.outputs.sha }}';
-  const jobs=[{name:'preflight',status:'completed',conclusion:'failure',steps:[
-    {name:'Validate immutable request',conclusion:'skipped',status:'completed'},
-    {name:'Pull exact candidate from successful source handoff',conclusion:'failure',status:'completed'}]},
+  const jobs=[{name:'preflight',status:'completed',conclusion:'failure',steps:[["Set up job","success"],["Run actions/checkout@v4","success"],["Run actions/setup-node@v4","success"],["Validate immutable request","skipped"],["Pull exact candidate from successful source handoff","failure"],["Post Run actions/setup-node@v4","skipped"],["Post Run actions/checkout@v4","success"],["Complete job","success"]].map(([name,conclusion])=>({name,conclusion,status:'completed'}))},
     ...['request-contract','Owner approval'+suffix,'QA request'+suffix,'Full QA regression'+suffix].map(name=>({name,status:'completed',conclusion:'skipped',steps:null}))];
   const check=(pollRun=poll,discovery=jobs,previous=[release,regression],older=true)=>
     clearHistory(page(),older?page(pollRun,success):page(pollRun),3,id=>{
@@ -319,4 +317,5 @@ test('a discovery-only red schedule does not replace actual regression evidence'
   assert.equal(check(poll,jobs.slice(0,-1)),false);
   assert.equal(check(poll,[...jobs,{name:'another job'}]),false);
   assert.equal(check(poll,[{...jobs[0],steps:[]},...jobs.slice(1)]),false);
+  assert.equal(check(poll,[{...jobs[0],steps:[...jobs[0].steps,{name:'unrecognized step',status:'completed',conclusion:'success'}]},...jobs.slice(1)]),false);
 });

@@ -12,9 +12,9 @@ function failedBeforeHandoff(run,jobs){
   const pre=jobs.filter(j=>j.name==='preflight');
   if(pre.length!==1||pre[0].status!=='completed'||pre[0].conclusion!=='failure')return false;
   const steps=pre[0].steps;
-  if(!Array.isArray(steps)||steps.filter(s=>s.conclusion==='failure').length!==1||
-    !steps.some(s=>s.status==='completed'&&s.name==='Pull exact candidate from successful source handoff'&&s.conclusion==='failure')||
-    !steps.some(s=>s.status==='completed'&&s.name==='Validate immutable request'&&s.conclusion==='skipped'))return false;
+  const expected=[["Set up job","success"],["Run actions/checkout@v4","success"],["Run actions/setup-node@v4","success"],["Validate immutable request","skipped"],["Pull exact candidate from successful source handoff","failure"],["Post Run actions/setup-node@v4","skipped"],["Post Run actions/checkout@v4","success"],["Complete job","success"]];
+  if(!Array.isArray(steps)||steps.length!==expected.length||!expected.every(([name,conclusion],i)=>
+    steps[i]?.status==='completed'&&steps[i]?.name===name&&steps[i]?.conclusion===conclusion))return false;
   const suffix=' ${{ needs.preflight.outputs.sha }}';
   return ['request-contract','Owner approval'+suffix,'QA request'+suffix,'Full QA regression'+suffix].every(name=>{
     const m=jobs.filter(j=>j.name===name);
