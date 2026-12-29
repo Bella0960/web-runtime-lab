@@ -6,6 +6,7 @@ EXPECTED = {"index.html": b"synthetic html", "worker.js": b"synthetic worker", "
 NORMAL = """from pathlib import Path
 p=Path('/out')
 (p/'assets').mkdir()
+(p/'assets').chmod(0o777)
 (p/'index.html').write_bytes(b'synthetic html')
 (p/'worker.js').write_bytes(b'synthetic worker')
 (p/'assets/app.js').write_bytes(b'synthetic asset')
@@ -84,6 +85,7 @@ else: raise AssertionError('mount replacement allowed')
     sealed=control/"sealed"
     proof=seal(out,sealed)
     check("complete-byte-copy",manifest(sealed)==proof)
+    (out/"worker.js").unlink()
     (out/"worker.js").write_bytes(b"late mutation")
     check("source-mutation-does-not-alter-seal",manifest(sealed)==proof)
     (sealed/"worker.js").write_bytes(b"wrong final bytes")
