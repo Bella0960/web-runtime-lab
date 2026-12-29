@@ -1,0 +1,16 @@
+name: Isolated real candidate gate and artifact experiment
+on:
+  push:
+    branches: [experiment/qa-single-run-real-1229]
+permissions:
+  contents: read
+jobs:
+  real-gates:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run exact reviewed gate plan and seal static bytes without deployment
+        run: python3 experiments/qa-single-run-real.py
