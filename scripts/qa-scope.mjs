@@ -102,3 +102,20 @@ export function timingReader(known,emit) {
     }
   };
 }
+
+// Only fixed phase names and elapsed times escape the sealed log. Do not
+// infer a cache hit when download progress is missing.
+export function webkitPhases(emit) {
+  let next=0;
+  const stages=[['dependencies',/Installing dependencies\.\.\./],
+    ['download',/Downloading WebKit\b/],
+    ['downloaded',/WebKit [^\r\n]{1,120}downloaded to /]];
+  return (chunk,elapsed)=>{
+    for(let i=next;i<stages.length;i++){
+      if(stages[i][1].test(chunk)){
+        emit('QA_WEBKIT_PHASE:'+stages[i][0]+':'+Math.round(elapsed)+'ms');
+        next=i+1;
+      }
+    }
+  };
+}
