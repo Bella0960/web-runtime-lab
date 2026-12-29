@@ -1,0 +1,45 @@
+name: Exact business candidate classification, no deployment
+on:
+  push:
+    branches: [diagnostic/paired-real-business-contract-1230]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run exact policy and lightweight real candidate checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q controller
+          git -C controller fetch --quiet --depth=1 https://github.com/Bella0960/web-runtime-lab.git 3420029caa2cff731c28b9123035ea33a0dc1cb2
+          git -C controller checkout -q --detach FETCH_HEAD
+          (cd controller && npm run build >/tmp/build.log 2>&1 && npm run check:public && node --test tests/*.test.mjs >/tmp/control.log 2>&1) || { grep -E '^not ok|^  error|^  actual|^  expected|at .*tests/' /tmp/control.log | cut -c1-160 | head -18 || true; exit 1; }
+          grep -E '^# (tests|pass|fail|skipped)' /tmp/control.log
+          git init -q product
+          git -C product fetch --quiet --depth=8 https://github.com/Bella0960/q7v2k9n4x6r8.git e896edfc5c6de5783e20dc50ec7bfd8201edc85a
+          git -C product checkout -q --detach FETCH_HEAD
+          node --input-type=module - <<'NODE'
+          import assert from 'node:assert/strict';
+          import {execFileSync} from 'node:child_process';
+          import {trustedScope} from './controller/scripts/qa-scope.mjs';
+          import {getReleasePlan} from './product/scripts/qa-release-plan.mjs';
+          process.chdir('product');
+          const git=(...args)=>execFileSync('git',args,{encoding:'utf8',stdio:'pipe'});
+          const current='e17c9adad69b460408dacf1b7fda5b49c8882bed',head='e896edfc5c6de5783e20dc50ec7bfd8201edc85a',old='a5f6939dd5488907084d7955b160c2c772a37908';
+          assert.equal(trustedScope(current,head,git),true,'paired exact business candidate must have reviewed scope');
+          process.env.QA_TRUSTED_SCOPE='1';
+          const plan=getReleasePlan(current,head);
+          assert.equal(plan.mode,'presentation');
+          assert.deepEqual([...plan.tests].sort(),['group-file-archive.browser.mjs','group-settings-home.browser.test.mjs','tutorial-page-contract.test.mjs'].sort());
+          assert.equal(trustedScope(old,current,git),false,'policy change itself must remain full');
+          assert.equal(trustedScope(old,head,git),false);
+          assert.equal(trustedScope(head,current,git),false);
+          assert.equal(trustedScope(head,head,git),false);
+          console.log('REAL_BUSINESS_POLICY_OK exact=true mode=presentation related=3 core-change=full reverse=refused duplicate=refused');
+          NODE
