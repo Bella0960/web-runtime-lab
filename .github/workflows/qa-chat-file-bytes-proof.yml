@@ -70,7 +70,7 @@ jobs:
               log="$RUNNER_TEMP/writer-$engine.log"
               if ENGINE="$engine" node tests/chat-file-writer.browser.mjs > "$log" 2>&1; then
                 echo "$engine writer and archive green"
-                grep -E '^OLD_ASSET_PROOF (truncated|preserved) "$log" || true
+                grep -E '^OLD_ASSET_PROOF (truncated|preserved)' "$log" || true
               else
                 echo "$engine writer/old archive unexpected failure"
                 grep -E 'TimeoutError|AssertionError|ERR_ASSERTION|tests/chat-file-writer.browser.mjs:[0-9]+' "$log" | tail -4 || true
