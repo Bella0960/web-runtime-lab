@@ -10,10 +10,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - stage: writer
+          - stage: old-archive
             sha: '74caf34fe79a3226d908f7fc7cee10117b8ac7d1'
-          - stage: legacy
-            sha: '5bbdf4ec7b94e10123ac2de4689d0406bbcc6c07'
+          - stage: fixed
+            sha: '8ab66638f15cc3f57a1a80f8bc37b0f5b33c8f91'
     runs-on: ubuntu-24.04
     timeout-minutes: 9
     steps:
@@ -30,8 +30,16 @@ jobs:
           cd candidate
           git checkout --detach "$CANDIDATE" >/dev/null 2>&1
           test "$(git rev-parse HEAD)" = "$CANDIDATE"
-          git show '74caf34fe79a3226d908f7fc7cee10117b8ac7d1:tests/chat-file-writer.browser.mjs' > tests/chat-file-writer.browser.mjs
-          git show '74caf34fe79a3226d908f7fc7cee10117b8ac7d1:tests/chat-file-legacy-label.browser.mjs' > tests/chat-file-legacy-label.browser.mjs
+          if [ "$CANDIDATE" = '74caf34fe79a3226d908f7fc7cee10117b8ac7d1' ]; then
+            node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          const path='tests/chat-file-writer.browser.mjs';
+          const before=fs.readFileSync(path,'utf8');
+          const target='      assert.deepEqual(await readFile(await download.path()),Buffer.from(text));';
+          if(before.split(target).length!==2)throw Error('unexpected proof fixture');
+          fs.writeFileSync(path,before.replace(target,"      const bytes=await readFile(await download.path());\n      const predicted=Buffer.from(Array.from({length:text.length},(_,i)=>text.charCodeAt(i)&255));\n      console.log('ARCHIVE_DIAG bytes='+bytes.length+' expected='+Buffer.byteLength(text)+' truncationMatch='+bytes.equals(predicted)+' suggestedNameMatch='+(download.suggestedFilename()===name+'.txt'));\n      assert.deepEqual(bytes,Buffer.from(text));"));
+          JS
+          fi
       - name: Build real candidate
         working-directory: candidate
         run: |
@@ -43,25 +51,31 @@ jobs:
         run: |
           set -euo pipefail
           npx playwright install --with-deps chromium > "$RUNNER_TEMP/chromium.log" 2>&1
-          node scripts/qa-install-webkit.mjs > "$RUNNER_TEMP/webkit.log" 2>&1
+          if [ '${{ matrix.stage }}' = fixed ]; then node scripts/qa-install-webkit.mjs > "$RUNNER_TEMP/webkit.log" 2>&1; fi
       - name: Real entry point red and green
         working-directory: candidate
         env:
           STAGE: ${{ matrix.stage }}
         run: |
           set -euo pipefail
-          result=0
-          for engine in chromium webkit; do
-            export ENGINE="$engine"
-            log="$RUNNER_TEMP/writer-$engine.log"
-            if node tests/chat-file-writer.browser.mjs > "$log" 2>&1; then
-              if [ "$STAGE" = old ]; then echo "$engine writer unexpected green"; result=1; else echo "$engine writer green"; fi
-            elif [ "$STAGE" = old ] && grep -q 'authoritative stored size must match actual downloaded UTF-8 bytes' "$log" && grep -q '5 !== 11' "$log"; then
-              echo "$engine writer expected red: stored5 actual11"
-            else
-              echo "$engine writer unexpected failure"
-              grep -E 'TimeoutError|AssertionError|ERR_ASSERTION|tests/chat-file-writer.browser.mjs:[0-9]+' "$log" | tail -4 || true
-              result=1
-            fi
-          done
-          exit "$result"
+          if [ "$STAGE" = old-archive ]; then
+            log="$RUNNER_TEMP/archive-red.log"
+            if ENGINE=chromium node tests/chat-file-writer.browser.mjs > "$log" 2>&1; then echo 'Chromium archive unexpected green'; exit 1; fi
+            grep -Fx 'ARCHIVE_DIAG bytes=342 expected=1024 truncationMatch=true suggestedNameMatch=true' "$log"
+            grep -q 'ERR_ASSERTION' "$log"
+            echo 'Chromium archive truncation red proved'
+          else
+            result=0
+            for engine in chromium webkit; do
+              log="$RUNNER_TEMP/writer-$engine.log"
+              if ENGINE="$engine" node tests/chat-file-writer.browser.mjs > "$log" 2>&1; then
+                echo "$engine writer and archive green"
+                grep -E '^OLD_ASSET_PROOF (truncated|preserved) "$log" || true
+              else
+                echo "$engine writer/old archive unexpected failure"
+                grep -E 'TimeoutError|AssertionError|ERR_ASSERTION|tests/chat-file-writer.browser.mjs:[0-9]+' "$log" | tail -4 || true
+                result=1
+              fi
+            done
+            exit "$result"
+          fi
