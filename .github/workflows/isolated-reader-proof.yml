@@ -18,5 +18,6 @@ jobs:
           git clone -q --no-checkout https://github.com/Bella0960/web-runtime-lab.git source
           cd source; git checkout -q --detach 1cab313e9ae5cb5aead758ccf74e99e0f3d55723
           test "$(git rev-parse HEAD)" = '1cab313e9ae5cb5aead758ccf74e99e0f3d55723'
+          npm run build >/tmp/build.log 2>&1
           node --test tests/*.test.mjs >/tmp/control-tests.log 2>&1 || { grep -E '^not ok |^  error:|^  actual:|^  expected:|at .*tests/' /tmp/control-tests.log | cut -c1-200 | head -20; exit 1; }
           grep -E '^# (tests|pass|fail|skipped)' /tmp/control-tests.log
