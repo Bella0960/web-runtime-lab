@@ -1,38 +1,31 @@
-name: Isolated serial editor neighborhood regression diagnosis
+name: Isolated font library and dated guide regression
 on:
   push:
     branches: [diagnostic/dreamtravel-675]
 permissions:
   contents: read
 jobs:
-  diagnose:
+  font:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Build exact release candidate
+      - name: Build exact candidate
         run: |
           git clone --no-checkout https://github.com/Bella0960/q7v2k9n4x6r8.git candidate
-          git -C candidate fetch --no-tags origin 1d295d3c16754c592e6ade858fb2d96f74dbc6ff
-          git -C candidate checkout --detach 1d295d3c16754c592e6ade858fb2d96f74dbc6ff
+          git -C candidate fetch --no-tags origin b6da3f4d3bd940b2c52e028f87e8eb2a88130620
+          git -C candidate checkout --detach b6da3f4d3bd940b2c52e028f87e8eb2a88130620
           cd candidate
           npm ci >/tmp/install.log 2>&1
           npm run build >/tmp/build.log 2>&1
-          npx playwright install --with-deps chromium webkit >/tmp/browsers.log 2>&1
-      - name: Repeat original editor tests without modifications
+          npx playwright install --with-deps chromium webkit >/tmp/browser.log 2>&1
+      - name: Real two-engine font library and dated public guide checks
         working-directory: candidate
         run: |
-          set -euo pipefail
-          failed=0
-          for round in 1 2; do
-            echo "ROUND $round"
-            if node --test --test-concurrency=1 tests/workbench-*.test.mjs > /tmp/editor-$round.log 2>&1; then
-              echo "PASS round $round"
-            else
-              failed=1
-              grep -E 'not ok|SEALED_BROWSER_CHECKPOINT|AssertionError|TimeoutError|at file:.*tests/.*:[0-9]+:[0-9]+|ERR_ASSERTION' /tmp/editor-$round.log | cut -c1-400 || true
-            fi
-          done
-          exit "$failed"
+          set +e
+          node --test --test-concurrency=1 tests/chat-global-font-library.browser.test.mjs tests/tutorial-dated-playbook.browser.test.mjs tests/tutorial-public-notices.browser.test.mjs >/tmp/verify.log 2>&1
+          status=$?
+          grep -E '^ok |^not ok |^# (tests|pass|fail)|at file:.*tests/.*:[0-9]+:[0-9]+|AssertionError|TimeoutError' /tmp/verify.log | cut -c1-400 || true
+          exit "$status"
