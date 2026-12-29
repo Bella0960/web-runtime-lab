@@ -158,8 +158,8 @@ function verifiedRows(git,rev,paths){
   }
   return rows.sort().join('\n');
 }
-export function trustedGuideSurface(base,head,git){
-  git('merge-base','--is-ancestor',reviewedSurfaceBase,base);
+export function trustedGuideSurface(base,head,git,anchor=reviewedSurfaceBase){
+  git('merge-base','--is-ancestor',anchor,base);
   const raw=git('diff','--no-renames','--name-status','-z',base,head).split('\0');
   if(raw.pop()!==''||!raw.length||raw.length>8||raw.length%2)return false;
   const changed=[],business=[],evidence=new Set(common);
@@ -178,7 +178,7 @@ export function trustedGuideSurface(base,head,git){
   if(!business.length||business.length>3||!changed.includes('tutorial/tutorial.js'))return false;
   if(business.includes('chat/v21/r21.html') && (business.length!==1||!exactComposerGap(base,head,git)))return false;
   if(!pairedGuideDelta(git('show',base+':tutorial/tutorial.js'),git('show',head+':tutorial/tutorial.js')))return false;
-  const paths=[...evidence].sort(),expected=verifiedRows(git,reviewedSurfaceBase,paths);
+  const paths=[...evidence].sort(),expected=verifiedRows(git,anchor,paths);
   if(!expected||![base,head].every(r=>verifiedRows(git,r,paths)===expected))return false;
   if(business.includes('wallet/takeout.html'))return business.length===1&&exactTakeoutEdit(base,head,git,'040000 tree bb2035a3c39e9e21cb02902b33e7cb13c69f9f2d');
   // The reviewed product still classifies the exact before/after code. This
