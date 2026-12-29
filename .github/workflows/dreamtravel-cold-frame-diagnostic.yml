@@ -1,4 +1,4 @@
-name: Isolated repeated editor regression diagnosis
+name: Isolated serial editor neighborhood regression diagnosis
 on:
   push:
     branches: [diagnostic/dreamtravel-675]
@@ -26,9 +26,9 @@ jobs:
         run: |
           set -euo pipefail
           failed=0
-          for round in 1 2 3; do
+          for round in 1 2; do
             echo "ROUND $round"
-            if node --test tests/workbench-complete-beauty.browser.test.mjs > /tmp/editor-$round.log 2>&1; then
+            if node --test --test-concurrency=1 tests/workbench-*.test.mjs > /tmp/editor-$round.log 2>&1; then
               echo "PASS round $round"
             else
               failed=1
