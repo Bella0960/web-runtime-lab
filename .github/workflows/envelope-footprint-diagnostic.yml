@@ -1,4 +1,4 @@
-name: Isolated envelope and footprint integration
+name: Isolated envelope footprint and game integration
 on:
   push:
     branches: [diagnostic/envelope-footprint-1229]
@@ -15,20 +15,20 @@ jobs:
       - name: Build exact candidate
         run: |
           git clone --no-checkout https://github.com/Bella0960/q7v2k9n4x6r8.git candidate
-          git -C candidate fetch --no-tags origin 0455db4420f3f69ad8d6ebce81ed6653b4f7ace0
-          git -C candidate checkout --detach 0455db4420f3f69ad8d6ebce81ed6653b4f7ace0
+          git -C candidate fetch --no-tags origin 093334269addbc0fbc0f6549fcce64b0bcfa7ca4
+          git -C candidate checkout --detach 093334269addbc0fbc0f6549fcce64b0bcfa7ca4
           cd candidate
-          test "$(git rev-parse HEAD)" = "0455db4420f3f69ad8d6ebce81ed6653b4f7ace0"
+          test "$(git rev-parse HEAD)" = "093334269addbc0fbc0f6549fcce64b0bcfa7ca4"
           npm ci >/tmp/install.log 2>&1
           npm run build >/tmp/build.log 2>&1
-          echo "EXACT_BUILD_OK 0455db4420f3f69ad8d6ebce81ed6653b4f7ace0"
+          echo "EXACT_BUILD_OK 093334269addbc0fbc0f6549fcce64b0bcfa7ca4"
           npx playwright install --with-deps chromium webkit >/tmp/browser.log 2>&1
       - name: Independent two-engine regression
         working-directory: candidate
         run: |
           failures=0
           for engine in chromium webkit; do
-            for suite in envelope-final envelope-final-interactions envelope-fold footprint-webkit-tap-hero; do
+            for suite in envelope-final envelope-final-interactions envelope-fold footprint-webkit-tap-hero games-remediation games-legacy-fixes; do
               logfile="/tmp/$engine-$suite.log"
               if ENGINE="$engine" node "tests/$suite.browser.mjs" >"$logfile" 2>&1; then
                 echo "SUITE_OK $engine $suite"
@@ -36,11 +36,11 @@ jobs:
                 echo "SUITE_FAILED $engine $suite"
                 failures=$((failures+1))
               fi
-              grep -E 'Envelope (final|fold).*pass|Footprint tap/hero pass|gestures\+paragraphs pass|paragraph separation .*pass|reply entry pass|edit entry pass|delete entry pass|draft entry pass|SW registration \+ offline reopen pass|AssertionError|TimeoutError|at .*tests/.*:[0-9]+:[0-9]+' "$logfile" | cut -c1-250 || true
+              grep -E 'Games .*pass|games.*pass|Envelope (final|fold).*pass|Footprint tap/hero pass|gestures\+paragraphs pass|paragraph separation .*pass|reply entry pass|edit entry pass|delete entry pass|draft entry pass|SW registration \+ offline reopen pass|AssertionError|TimeoutError|at .*tests/.*:[0-9]+:[0-9]+' "$logfile" | cut -c1-250 || true
             done
           done
           if node tests/inspect-phone-navigation.browser.mjs >/tmp/inspect.log 2>&1; then echo INSPECT_OK; else echo INSPECT_FAILED; failures=$((failures+1)); fi
-          if node --test --test-concurrency=1 tests/footprint-role-detail.test.mjs tests/footprint-persona-json.test.mjs tests/footprint-persona-mobile.browser.test.mjs tests/tutorial-page-contract.test.mjs tests/tutorial-dated-playbook.browser.test.mjs tests/tutorial-public-notices.browser.test.mjs >/tmp/contracts.log 2>&1; then echo CONTRACT_OK; else echo CONTRACT_FAILED; failures=$((failures+1)); fi
+          if node --test --test-concurrency=1 tests/footprint-role-detail.test.mjs tests/footprint-persona-json.test.mjs tests/footprint-persona-mobile.browser.test.mjs tests/tutorial-page-contract.test.mjs tests/tutorial-dated-playbook.browser.test.mjs tests/tutorial-public-notices.browser.test.mjs tests/games-storage-trust.test.mjs tests/detective-case-unlock.test.mjs >/tmp/contracts.log 2>&1; then echo CONTRACT_OK; else echo CONTRACT_FAILED; failures=$((failures+1)); fi
           grep -E '^not ok |^# (tests|pass|fail)|AssertionError|TimeoutError|at .*tests/.*:[0-9]+:[0-9]+' /tmp/contracts.log | cut -c1-250 || true
           echo "SUITE_FAILURES $failures"
           test "$failures" = 0
