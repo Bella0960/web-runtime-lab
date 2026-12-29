@@ -10,9 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - stage: old-archive
-            sha: '74caf34fe79a3226d908f7fc7cee10117b8ac7d1'
-          - stage: fixed
+          - stage: webkit-diagnostic
             sha: '8ab66638f15cc3f57a1a80f8bc37b0f5b33c8f91'
     runs-on: ubuntu-24.04
     timeout-minutes: 9
@@ -30,16 +28,21 @@ jobs:
           cd candidate
           git checkout --detach "$CANDIDATE" >/dev/null 2>&1
           test "$(git rev-parse HEAD)" = "$CANDIDATE"
-          if [ "$CANDIDATE" = '74caf34fe79a3226d908f7fc7cee10117b8ac7d1' ]; then
-            node --input-type=module <<'JS'
+          node --input-type=module <<'JS'
           import fs from 'node:fs';
           const path='tests/chat-file-writer.browser.mjs';
-          const before=fs.readFileSync(path,'utf8');
-          const target='      assert.deepEqual(await readFile(await download.path()),Buffer.from(text));';
-          if(before.split(target).length!==2)throw Error('unexpected proof fixture');
-          fs.writeFileSync(path,before.replace(target,"      const bytes=await readFile(await download.path());\n      const predicted=Buffer.from(Array.from({length:text.length},(_,i)=>text.charCodeAt(i)&255));\n      console.log('ARCHIVE_DIAG bytes='+bytes.length+' expected='+Buffer.byteLength(text)+' truncationMatch='+bytes.equals(predicted)+' suggestedNameMatch='+(download.suggestedFilename()===name+'.txt'));\n      assert.deepEqual(bytes,Buffer.from(text));"));
+          const old=fs.readFileSync(path,'utf8');
+          const target="  p.on('pageerror', e => errors.push(e.message));";
+          if(old.split(target).length!==2)throw Error('unexpected proof fixture');
+          fs.writeFileSync(path,old.replace(target,`  p.on('pageerror', e => {
+            const msg=String(e.message||'');
+            const classes=[['resize-observer',/ResizeObserver/],['network-load',/Load failed|NetworkError|Failed to fetch|Network request failed/],['abort',/AbortError|aborted/],['quota',/QuotaExceededError/],['indexeddb',/IndexedDB|IDBDatabase|IDBTransaction|TransactionInactive|InvalidState/],['undefined',/undefined|is not an object/],['missing-variable',/Can't find variable/],['unhandled',/Unhandled Promise Rejection/],['security',/SecurityError/],['type',/TypeError/],['syntax',/SyntaxError/]];
+            const tags=classes.filter(([,re])=>re.test(msg)).map(([k])=>k);
+            const lines=[...String(e.stack||'').matchAll(/(?:shared\\/js\\/|chat\\/v21\\/)([A-Za-z0-9_-]+\\.(?:js|html)):(\\d+):(\\d+)/g)].slice(0,6).map(m=>m[1]+':'+m[2]+':'+m[3]);
+            console.log('PAGE_DIAG '+String(e.name||'Error').replace(/[^A-Za-z]/g,'')+' '+(tags.join(',')||'other')+' '+lines.join(','));
+            errors.push(e.message);
+          });`));
           JS
-          fi
       - name: Build real candidate
         working-directory: candidate
         run: |
@@ -50,32 +53,17 @@ jobs:
         working-directory: candidate
         run: |
           set -euo pipefail
-          npx playwright install --with-deps chromium > "$RUNNER_TEMP/chromium.log" 2>&1
-          if [ '${{ matrix.stage }}' = fixed ]; then node scripts/qa-install-webkit.mjs > "$RUNNER_TEMP/webkit.log" 2>&1; fi
+          node scripts/qa-install-webkit.mjs > "$RUNNER_TEMP/webkit.log" 2>&1
       - name: Real entry point red and green
         working-directory: candidate
         env:
           STAGE: ${{ matrix.stage }}
         run: |
           set -euo pipefail
-          if [ "$STAGE" = old-archive ]; then
-            log="$RUNNER_TEMP/archive-red.log"
-            if ENGINE=chromium node tests/chat-file-writer.browser.mjs > "$log" 2>&1; then echo 'Chromium archive unexpected green'; exit 1; fi
-            grep -Fx 'ARCHIVE_DIAG bytes=342 expected=1024 truncationMatch=true suggestedNameMatch=true' "$log"
-            grep -q 'ERR_ASSERTION' "$log"
-            echo 'Chromium archive truncation red proved'
-          else
-            result=0
-            for engine in chromium webkit; do
-              log="$RUNNER_TEMP/writer-$engine.log"
-              if ENGINE="$engine" node tests/chat-file-writer.browser.mjs > "$log" 2>&1; then
-                echo "$engine writer and archive green"
-                grep -E '^OLD_ASSET_PROOF (truncated|preserved)' "$log" || true
-              else
-                echo "$engine writer/old archive unexpected failure"
-                grep -E 'TimeoutError|AssertionError|ERR_ASSERTION|tests/chat-file-writer.browser.mjs:[0-9]+' "$log" | tail -4 || true
-                result=1
-              fi
-            done
-            exit "$result"
-          fi
+          log="$RUNNER_TEMP/webkit-error.log"
+          result=0
+          ENGINE=webkit node tests/chat-file-writer.browser.mjs > "$log" 2>&1 || result=$?
+          grep -E '^PAGE_DIAG |^OLD_ASSET_PROOF (truncated|preserved)' "$log" || true
+          grep -E 'TimeoutError|AssertionError|ERR_ASSERTION|tests/chat-file-writer.browser.mjs:[0-9]+' "$log" | tail -4 || true
+          if [ "$result" = 0 ]; then echo 'WebKit writer and archive green'; fi
+          exit "$result"
