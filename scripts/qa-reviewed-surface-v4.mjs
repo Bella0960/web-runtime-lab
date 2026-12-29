@@ -1,3 +1,4 @@
+import {redirectAlias,exactComposerGap} from './qa-r21-surface-proof.mjs';
 import {pairedGuideDelta} from './qa-guide-pair-review.mjs';
 import {exactTakeoutEdit} from './qa-takeout-review.mjs';
 // First release of this exact execution policy goes through full checks.
@@ -167,7 +168,7 @@ export function trustedGuideSurface(base,head,git){
     changed.push(p);
     for(const rev of [base,head]){const row=git('ls-tree',rev,'--',p);if(!/^100644 blob [0-9a-f]{40}\t/.test(row)||!row.endsWith('\t'+p+'\n'))return false;}
     if(p==='tutorial/tutorial.js')continue;
-    if(!Object.hasOwn(coverage,p))return false;
+    if(!Object.hasOwn(coverage,p)||redirectAlias(p))return false;
     business.push(p);for(const t of coverage[p])evidence.add(t);
     if(coverage[p].includes('tests/qa-local-search.browser.mjs'))searchDeps.forEach(t=>evidence.add(t));
     if(coverage[p].includes('tests/music-storage.browser.mjs'))musicDeps.forEach(t=>evidence.add(t));
@@ -175,6 +176,7 @@ export function trustedGuideSurface(base,head,git){
   }
   // The PR tutorial requirement must not be treated as a way to ship code.
   if(!business.length||business.length>3||!changed.includes('tutorial/tutorial.js'))return false;
+  if(business.includes('chat/v21/r21.html') && (business.length!==1||!exactComposerGap(base,head,git)))return false;
   if(!pairedGuideDelta(git('show',base+':tutorial/tutorial.js'),git('show',head+':tutorial/tutorial.js')))return false;
   const paths=[...evidence].sort(),expected=verifiedRows(git,reviewedSurfaceBase,paths);
   if(!expected||![base,head].every(r=>verifiedRows(git,r,paths)===expected))return false;

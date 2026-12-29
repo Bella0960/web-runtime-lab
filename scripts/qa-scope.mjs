@@ -1,3 +1,4 @@
+import {redirectAlias,exactComposerGap} from './qa-r21-surface-proof.mjs';
 import {liveSha} from './qa-candidate-pull.mjs';
 import {reviewedPilotBase,exactTakeoutEdit} from './qa-takeout-review.mjs';
 import {trustedGuideSurface,reviewedSurfacePlan} from './qa-reviewed-surface-v4.mjs';
@@ -72,7 +73,8 @@ export function trustedScope(base, head, git) {
       if(files.pop()!=='' || !files.length || files.length%2 || files.length>6)return false;
       for(let i=0;i<files.length;i+=2){
         const path=files[i+1];
-        if(files[i]!=='M')return false;
+        if(files[i]!=='M'||redirectAlias(path))return false;
+        if(path==='chat/v21/r21.html' && (files.length!==2||!exactComposerGap(base,head,git)))return false;
         if(path==='wallet/takeout.html'){
           // One reviewed page alone; mixed changes never borrow this pilot.
           if(!third||files.length!==2||!exactTakeoutEdit(base,head,git))return false;
