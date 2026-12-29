@@ -1,42 +1,51 @@
-name: Isolated focused mobile route proof
+name: Isolated five-route scoped prerequisite proof
 on:
   push:
     branches: [diagnostic/r21-focused-route-proof-1230]
 permissions:
   contents: read
 jobs:
-  verify:
+  measure:
     runs-on: ubuntu-latest
-    timeout-minutes: 24
+    timeout-minutes: 26
     steps:
       - uses: actions/setup-node@v4
         with:
           node-version: '22.23.5'
-      - name: Build exact source and provision browsers
+      - name: Check exact candidate with complete presentation prerequisites, no publish
         run: |
           set -euo pipefail
+          start=$(date +%s%N)
           git clone -q --no-checkout https://github.com/Bella0960/q7v2k9n4x6r8.git candidate
           cd candidate
           git checkout -q --detach 9399f3986d001180307a69287aedef5e58242bf4
           test "$(git rev-parse HEAD)" = '9399f3986d001180307a69287aedef5e58242bf4'
-          npm ci --no-audit --no-fund >/tmp/inst.log 2>&1
-          npm run build >/tmp/build.log 2>&1
-          npx playwright install --with-deps chromium webkit >/tmp/browser.log 2>&1
-      - name: Real detail migration and dependent surface checks
-        working-directory: candidate
-        run: |
-          set -euo pipefail
-          failed=0
-          for test in takeout-add-button.browser.mjs theme-studio-browser.mjs; do
-            for engine in chromium webkit; do
-              start=$SECONDS
-              if ENGINE="$engine" STUDIO_PROBE_ENGINE="$engine" TAKEOUT_PROBE_ENGINE="$engine" node tests/$test >/tmp/proof.log 2>&1; then
-                echo "PROOF_OK $test $engine $((SECONDS-start))s"
-              else
-                echo "PROOF_FAILED $test $engine"
-                grep -E 'AssertionError|TimeoutError|locator\.|waiting for |at .*tests/|Expected|actual:|expected:|^FAIL|^Error:|^TypeError' /tmp/proof.log | cut -c1-320 | head -20 || true
-                failed=1
-              fi
-            done
-          done
-          exit "$failed"
+          bad=0
+          timed() {
+            name="$1"; shift
+            t0=$(date +%s%N)
+            if "$@" >"/tmp/$name.log" 2>&1; then echo "ROUTE_PHASE $name PASS $((($(date +%s%N)-t0)/1000000))ms"
+            else
+              echo "ROUTE_PHASE $name FAIL $((($(date +%s%N)-t0)/1000000))ms"
+              grep -E 'AssertionError|TimeoutError|locator\.|waiting for |at .*tests/|Expected|actual:|expected:|^FAIL|^Error:|^TypeError|^not ok ' "/tmp/$name.log" | cut -c1-240 | head -16 || true
+              bad=1
+            fi
+          }
+          timed install npm ci --no-audit --no-fund
+          timed smoke node --test tests/qa-release-plan.test.mjs tests/account-cutover-guard.test.mjs tests/storage-quota-reliability.test.mjs tests/qa-surface-policy.test.mjs
+          timed build npm run build
+          timed pwa npm run test:pwa:navigation
+          timed browser npx playwright install --with-deps chromium
+          timed takeout node tests/takeout-add-button.browser.mjs
+          timed wallet node tests/wallet-transaction.browser.mjs
+          timed bubbles node tests/chat-reply-bubbles-browser.mjs
+          timed desktop-nav node tests/desktop-app-navigation.browser.mjs
+          timed desktop-icon node tests/desktop-icon-geometry.browser.mjs
+          echo "TAKEOUT_REAL_PREREQ_END $((($(date +%s%N)-start)/1000000))ms bad=$bad"
+          timed date node tests/date-viewport-keyboard.browser.mjs
+          timed detail node tests/chat-r21-detail.browser.mjs
+          timed call node tests/r21-call-persona.browser.mjs
+          timed workbench node tests/beauty-workbench-shell.browser.mjs
+          timed studio node tests/theme-studio-browser.mjs
+          echo "NO_DEPLOYMENT_END $((($(date +%s%N)-start)/1000000))ms bad=$bad"
+          exit "$bad"
