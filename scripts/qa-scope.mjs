@@ -1,4 +1,5 @@
 import {liveSha} from './qa-candidate-pull.mjs';
+import {reviewedPilotBase,exactTakeoutEdit} from './qa-takeout-review.mjs';
 import {execFileSync} from 'node:child_process';
 
 // Keep approval of both executable policy blobs on the controller side.
@@ -11,6 +12,12 @@ const secondReview = new Map([
   ['scripts/qa-direct-release.mjs','cd7abe00ed7c1a03f58eff75e40d177721194c69'],
   ['scripts/qa-release-plan.mjs','14faf233c141133a9c4cdf88f8b39a2bebe691db'],
   ['scripts/qa-timings.mjs','4ffd439d0466dba43fd361e342167a7ad54d8c03']
+]);
+const thirdReview = new Map([
+  ['scripts/qa-direct-release.mjs','32324f697bd70af7d9b6e5e251df975cd4303fcb'],
+  ['scripts/qa-release-plan.mjs','14faf233c141133a9c4cdf88f8b39a2bebe691db'],
+  ['scripts/qa-timings.mjs','4ffd439d0466dba43fd361e342167a7ad54d8c03'],
+  ['scripts/qa-install-webkit.mjs','37d431af02da84f86310074462c9db6a8fa05f56']
 ]);
 // Keep the Edge-dependent takeout route and routes depending on obsolete
 // chat-detail / studio DOM probes on the full path until independently fixed.
@@ -49,8 +56,11 @@ export function trustedScope(base, head, git) {
   try {
     git('merge-base','--is-ancestor',base,head);
     const runner='scripts/qa-direct-release.mjs';
-    const next=git('ls-tree',head,'--',runner)==='100644 blob '+secondReview.get(runner)+'\t'+runner+'\n';
-    for (const [path,id] of next?secondReview:reviewed) {
+    const runnerRow=git('ls-tree',head,'--',runner);
+    const third=runnerRow==='100644 blob '+thirdReview.get(runner)+'\t'+runner+'\n';
+    const next=third||runnerRow==='100644 blob '+secondReview.get(runner)+'\t'+runner+'\n';
+    if(third)git('merge-base','--is-ancestor',reviewedPilotBase,base);
+    for (const [path,id] of third?thirdReview:next?secondReview:reviewed) {
       for (const rev of [head,base]) {
         if (git('ls-tree',rev,'--',path)!=='100644 blob '+id+'\t'+path+'\n') return false;
       }
@@ -60,7 +70,11 @@ export function trustedScope(base, head, git) {
       if(files.pop()!=='' || !files.length || files.length%2 || files.length>6)return false;
       for(let i=0;i<files.length;i+=2){
         const path=files[i+1];
-        if(files[i]!=='M'||!entries.has(path))return false;
+        if(files[i]!=='M')return false;
+        if(path==='wallet/takeout.html'){
+          // One reviewed page alone; mixed changes never borrow this pilot.
+          if(!third||files.length!==2||!exactTakeoutEdit(base,head,git))return false;
+        }else if(!entries.has(path))return false;
         for(const rev of [base,head]){
           const row=git('ls-tree',rev,'--',path);
           if(!/^100644 blob [0-9a-f]{40}\t/.test(row)||!row.endsWith('\t'+path+'\n'))return false;
