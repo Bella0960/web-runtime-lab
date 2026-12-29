@@ -1,0 +1,65 @@
+name: Isolated pinned WebKit provisioning proof
+on:
+  push:
+    branches: [diagnostic/webkit-provision-phases-1230]
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 21
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Prepare exact source and usual Chromium prerequisite
+        run: |
+          set -euo pipefail
+          git clone -q --no-checkout https://github.com/Bella0960/q7v2k9n4x6r8.git candidate
+          cd candidate
+          git checkout -q --detach bec4c8411786d7020b1896e8c4c79b2bb48ddaa7
+          test "$(git rev-parse HEAD)" = 'bec4c8411786d7020b1896e8c4c79b2bb48ddaa7'
+          npm ci --no-audit --no-fund >/tmp/install.log 2>&1
+          npm run build >/tmp/build.log 2>&1
+          node --test tests/qa-webkit-install-timeout.test.mjs tests/qa-webkit-provision-phases.test.mjs >/tmp/unit.log 2>&1 || { grep -E '^not ok|^  error|^  actual|^  expected|at .*tests/' /tmp/unit.log | head -12; exit 1; }
+          grep -E '^# (tests|pass|fail|skipped)' /tmp/unit.log
+          node node_modules/playwright/cli.js install --with-deps chromium >/tmp/chromium.log 2>&1
+      - name: Run real gate-38 helper and both unchanged mandatory WebKit pages
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          tick=$(date +%s%N)
+          set +e
+          node scripts/qa-install-webkit.mjs >/tmp/gate.log 2>&1
+          status=$?
+          set -e
+          grep -E '^QA_WEBKIT_(PROVISION|INSTALL_ATTEMPT):' /tmp/gate.log
+          test "$status" -eq 0
+          echo "ACTUAL_GATE_38_OK $((($(date +%s%N)-tick)/1000000))ms"
+          node tests/admin-cloud-ios-webkit.mjs >/tmp/actual39.log 2>&1
+          echo ACTUAL_GATE_39_OK
+          ADMIN_BROWSER=webkit node tests/admin-center-editorial.browser.mjs >/tmp/actual40.log 2>&1
+          echo ACTUAL_GATE_40_OK
+      - name: Inject one browser-process failure then perform actual pinned cold download and launch
+        working-directory: candidate
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/isolated-webkit-retry
+          PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT: '30000'
+        run: |
+          set -euo pipefail
+          node --input-type=module - <<'NODE' >/tmp/injected.log 2>&1
+          import assert from 'node:assert/strict';
+          import {resolve} from 'node:path';
+          import {webkit} from 'playwright';
+          import {provisionLinux,runInstallCommand} from './scripts/qa-install-webkit.mjs';
+          const cli=resolve('node_modules/playwright/cli.js');let deps=0,downloads=0;
+          const ok=await provisionLinux(async(phase,timeoutMs)=>{
+            if(phase==='dependencies'){deps++;return runInstallCommand(process.execPath,[cli,'install-deps','webkit'],{timeoutMs});}
+            downloads++;if(downloads===1)return runInstallCommand(process.execPath,['-e','process.exit(23)'],{timeoutMs});
+            return runInstallCommand(process.execPath,[cli,'install','webkit'],{timeoutMs});
+          },{report:e=>console.log('CONTROLLED_PHASE',e.phase,e.attempt,e.reason,e.ms)});
+          assert.equal(ok,true);assert.equal(deps,1);assert.equal(downloads,2);
+          const browser=await webkit.launch();try{const p=await browser.newPage();await p.setContent('<p>webkit verified</p>');assert.equal(await p.locator('p').innerText(),'webkit verified');}finally{await browser.close();}
+          console.log('COLD_RETRY_VERIFIED dependencies=1 browserAttempts=2 realLaunch=1');
+          NODE
+          grep -E '^CONTROLLED_PHASE|^COLD_RETRY_VERIFIED' /tmp/injected.log
