@@ -1,0 +1,45 @@
+name: Isolated font fixture transport comparison
+on:
+  push:
+    branches: [diagnostic/font-transport-timing-1230]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Build one identical snapshot
+        run: |
+          set -euo pipefail
+          git clone -q --no-checkout https://github.com/Bella0960/q7v2k9n4x6r8.git candidate
+          cd candidate
+          git checkout -q --detach 96213fcc929b4a159214a6f1d2b5dc1b4e17d948
+          test "$(git rev-parse HEAD)" = '96213fcc929b4a159214a6f1d2b5dc1b4e17d948'
+          git cat-file -e 'bae3788ace38a873a0be1735207f46698d89ba4b^{commit}'
+          npm ci --no-audit --no-fund >/tmp/install.log 2>&1
+          npm run build >/tmp/build.log 2>&1
+          npx playwright install --with-deps chromium webkit >/tmp/browser.log 2>&1
+      - name: Compare fresh profiles on same filesystem and runner
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          for pair in chromium:original chromium:variant webkit:variant webkit:original; do
+            engine="${pair%:*}"; mode="${pair#*:}"
+            rev='96213fcc929b4a159214a6f1d2b5dc1b4e17d948'; if [ "$mode" = variant ]; then rev='bae3788ace38a873a0be1735207f46698d89ba4b'; fi
+            for path in tests/helpers/pwa-built-server.mjs tests/uploaded-font-library.browser.mjs; do git show "$rev:$path" > "$path"; done
+            begin=$(date +%s%N)
+            if ! ENGINE="$engine" node tests/uploaded-font-library.browser.mjs > "/tmp/$engine-$mode.log" 2>&1; then
+              echo "FONT_PROOF_FAILED $engine $mode"
+              grep -E 'AssertionError|TimeoutError|Error:|at .*tests/|actual:|expected:' "/tmp/$engine-$mode.log" | cut -c1-200 | head -16 || true
+              exit 1
+            fi
+            end=$(date +%s%N)
+            grep -E '^LAYOUT |^PASS ' "/tmp/$engine-$mode.log" > "/tmp/$engine-$mode.proof"
+            grep -q "^PASS $engine two independent glyph widths" "/tmp/$engine-$mode.proof"
+            echo "FONT_PROOF_OK $engine $mode $(((end-begin)/1000000))ms"
+          done
+          for engine in chromium webkit; do cmp "/tmp/$engine-original.proof" "/tmp/$engine-variant.proof"; echo "FONT_PROOF_IDENTICAL $engine"; done
