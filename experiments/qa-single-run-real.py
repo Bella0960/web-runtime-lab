@@ -106,6 +106,29 @@ with tempfile.TemporaryDirectory(prefix="qa-real-experiment-") as td:
                     tail=fp.read_bytes()[-2*1024*1024:].decode("utf8","replace")
                     for match in sorted(set(re.findall(r"tests/[A-Za-z0-9_.-]+\\.(?:mjs|js):[0-9]+",tail)))[:12]:
                         say("FAIL_LOCATION "+match)
+                    # Fixed categories only; never print raw candidate logs or URLs.
+                    cats={
+                        "missing-curl": r"spawnSync curl ENOENT|curl: not found",
+                        "missing-bzip2": r"bzip2.*(?:not found|Cannot exec|No such file)",
+                        "missing-command": r"ENOENT|command not found|not found",
+                        "permission": r"EACCES|Permission denied|EPERM",
+                        "network": r"curl: \([0-9]+\)|Could not resolve|Failed to connect|ETIMEDOUT|ECONNRESET",
+                        "voice-integrity": r"voice archive hash mismatch|Voice model integrity failure|Foreign voice model integrity|Foreign pack manifest mismatch|Voice identity mismatch",
+                        "archive": r"tar:|archive hash mismatch",
+                        "vite-resolve": r"Could not resolve|RollupError|failed to load config",
+                        "memory": r"heap out of memory|Killed|ENOMEM",
+                        "disk": r"ENOSPC|No space left",
+                        "build-assertion": r"AssertionError|ERR_ASSERTION",
+                        "syntax": r"SyntaxError|TypeError|ReferenceError",
+                        "npm-error": r"npm ERR!|npm error|npm WARN"
+                    }
+                    for label,pattern in cats.items():
+                        if re.search(pattern,tail,re.I):say("FAIL_CATEGORY "+label)
+                    for f in ("prepare-builtin-voice-pack.mjs","prepare-foreign-voice-pack.mjs","postbuild.mjs","vite.config.js","transpile-chrome61.mjs","stamp-pwa-release.mjs"):
+                        if f in tail:say("BUILD_STAGE_REFERENCE "+f)
+                for proc in ("curl","tar","bzip2","git","node","npm"):
+                    available=execute(["sh","-c","command -v "+proc+" >/dev/null 2>&1 && printf present || printf absent"])
+                    say("TOOL_"+proc.upper()+" "+available)
                 raise RuntimeError(f"required real gate {num} failed")
             if num==13:first=snapshot(name,tmp/"first.tar")
         if records!=[(i,0) for i in range(1,52)]:raise RuntimeError("gate ledger mismatch")
