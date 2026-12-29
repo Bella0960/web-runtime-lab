@@ -71,6 +71,11 @@ with tempfile.TemporaryDirectory(prefix="qa-real-experiment-") as td:
             with log.open("wb") as f:
                 r=run(cmd,stdout=f,stderr=subprocess.STDOUT,timeout=timeout)
             return r.returncode
+        # The standard hosted runner already contains bzip2; the Playwright image does not.
+        # Install only that missing OS decompressor before the original 51 gates.
+        execute(["sh","-c","command -v bzip2 >/dev/null 2>&1 || (apt-get update -qq && apt-get install -y --no-install-recommends bzip2)"],user="root",cwd="/",timeout=300)
+        execute(["bzip2","--help"],cwd="/",timeout=30)
+        say("ISOLATED_BZIP2_READY")
         execute(["sh","-c","mkdir -p /work && chown pwuser:pwuser /work"],user="root",cwd="/")
         node=execute(["node","-p","process.versions.node"],cwd="/work")
         say("ISOLATED_NODE "+node)
