@@ -1,0 +1,35 @@
+name: Exact date own-message action browser proof
+on:
+  push:
+    branches: [qa/date-own-actions-proof-1230]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Exact candidate, pinned real browsers
+        env:
+          SOURCE_REPOSITORY: ${{ secrets.CANDIDATE_REPOSITORY }}
+        run: |
+          set -euo pipefail
+          git clone --no-checkout --no-tags "https://github.com/$SOURCE_REPOSITORY.git" candidate >/dev/null 2>&1
+          cd candidate
+          git checkout --detach fd19ba34398c976587c9f3627b658c3ee440fb38 >/dev/null 2>&1
+          test "$(git rev-parse HEAD)" = fd19ba34398c976587c9f3627b658c3ee440fb38
+          npm ci --no-audit --no-fund > "$RUNNER_TEMP/npm.log" 2>&1
+          npm run build > "$RUNNER_TEMP/build.log" 2>&1
+          npx --no-install playwright install chromium > "$RUNNER_TEMP/chromium.log" 2>&1
+          node scripts/qa-install-webkit.mjs > "$RUNNER_TEMP/webkit.log" 2>&1
+      - name: Real two-browser delete and recall assertions, no deployment
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          result=0
+          node --test tests/date-own-message-actions.browser.test.mjs > "$RUNNER_TEMP/date.log" 2>&1 || result=$?
+          grep -E '^(ok|not ok) [0-9]+ - date own-message|^# (tests|pass|fail|cancelled|skipped) [0-9]+$|tests/date-own-message-actions.browser.test.mjs:[0-9]+:[0-9]+|TimeoutError:|AssertionError:' "$RUNNER_TEMP/date.log" | sed -E 's#file://[^[:space:]]*/tests/#tests/#g' | cut -c1-240 | tail -24 || true
+          exit "$result"
