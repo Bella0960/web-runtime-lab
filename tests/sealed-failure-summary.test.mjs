@@ -230,3 +230,13 @@ test('sealed failure annotation carries only stage and allowlisted locations', (
   assert.equal(formatSealedFailureAnnotation('bad stage::x', []),
     '::error title=QA sealed failure::stage=unclassified-private-failure; locations=none-extractable');
 });
+
+import { receiptStage, createSealedGateProgress as progressParser } from '../scripts/sealed-failure-summary.mjs';
+test('all 51 positions survive rewritten commands and private output truncation', () => {
+  const parse = progressParser({stopOnFail:false});
+  for(let i=1;i<=51;i++){
+    const rows=parse('QA_GATE_PROGRESS:'+i+':51:start:0\nQA_GATE_PROGRESS:'+i+':51:fail:1234\n');
+    assert.equal(rows[1].elapsedMs,1234);
+    assert.equal(receiptStage(rows,'regression-unclassified'),'gate-'+i+'-of-51-tests');
+  }
+});

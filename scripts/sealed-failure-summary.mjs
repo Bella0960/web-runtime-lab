@@ -178,3 +178,11 @@ export function formatSealedFailureAnnotation(stage, locations = []) {
   return '::error title=QA sealed failure::' +
     message.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
 }
+// The ordered FD receipt survives command rewrites, inline JS and truncated logs.
+export function receiptStage(rows, fallback) {
+  const failed = rows.filter(row => row.status === 'fail');
+  if (failed.length !== 1) return fallback;
+  const {number,total} = failed[0];
+  const prefix = 'gate-' + number + '-of-' + total + '-';
+  return fallback.startsWith(prefix) ? fallback : prefix + 'tests';
+}
