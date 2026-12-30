@@ -222,6 +222,7 @@ jobs:
         if: needs.preflight.outputs.operation == 'release' && (github.event_name != 'schedule' || steps.recheck.outputs.publish == 'true')
         env:
           GH_TOKEN: ${{ github.token }}
+          EXPECTED_CANDIDATE: ${{ needs.preflight.outputs.sha }}
         run: |
           set -euo pipefail
           # No candidate process receives the API token. History can only raise risk.

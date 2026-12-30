@@ -4,6 +4,7 @@ import {execFileSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 import {readFileSync} from 'node:fs';
 import {RECOVERY,exactFailedRun,exactReconciliationRun} from './qa-reconcile-696.mjs';
+import {PRIOR,exactFailed700,verifyFailedShard700} from './qa-resolved-shard-700.mjs';
 import {RECOVERY as RECOVERY699,exactFailedRun as exactFailedRun699,exactReconciliationRun as exactReconciliationRun699} from './qa-reconcile-699.mjs';
 
 // A discovery-only failed poll cannot have deployed or launched regression.
@@ -33,7 +34,7 @@ function exactDailyDeferral(run,jobs){
   const expected=['Set up job','Run actions/checkout@v4','Run actions/setup-node@v4','Read canonical live source and avoid overlapping a release','Post Run actions/setup-node@v4','Post Run actions/checkout@v4','Complete job'];
   return baseline?.status==='completed'&&baseline.conclusion==='success'&&baseline.steps?.length===expected.length&&baseline.steps.every((x,i)=>x.status==='completed'&&x.conclusion==='success'&&x.name===expected[i])&&regression?.status==='completed'&&regression.conclusion==='skipped'&&(regression.steps===null||Array.isArray(regression.steps)&&regression.steps.length===0);
 }
-export function clearHistory(daily,requests,current,loadJobs,recovered=()=>false){
+export function clearHistory(daily,requests,current,loadJobs,recovered=()=>false,resolvedAttempt=()=>false){
   const valid = data=>Number.isInteger(data?.total_count) && data.total_count>=0 &&
     Array.isArray(data.workflow_runs) && data.workflow_runs.length===Math.min(data.total_count,10);
   if(!valid(daily)||!valid(requests)||!Number.isSafeInteger(current))return false;
@@ -61,6 +62,7 @@ export function clearHistory(daily,requests,current,loadJobs,recovered=()=>false
     const jobs=jobsOf(run);
     if(run.conclusion!=='success'){
       if(failedBeforeHandoff(run,jobs))continue;
+      if(run.id===PRIOR.run&&exactFailed700(run,jobs)&&resolvedAttempt()===true)continue;
       // Only this immutable recovery may substitute the completed safety proof.
       if(run.id===RECOVERY.run&&exactFailedRun(run,jobs)&&recovered(RECOVERY.run)===true)return true;
       if(run.id===RECOVERY699.run&&exactFailedRun699(run,jobs)&&recovered(RECOVERY699.run)===true)return true;
@@ -100,6 +102,8 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
       }
       return true;
     };
-    if(!clearHistory(daily,requests,Number(process.env.GITHUB_RUN_ID),id=>read('runs/'+id+'/jobs'),recovered))process.exitCode=1;
+    const resolved=await verifyFailedShard700({repository:process.env.GITHUB_REPOSITORY,token:process.env.GH_TOKEN,candidate:process.env.EXPECTED_CANDIDATE,loadRun:id=>read('runs/'+id),loadJobs:jobsFor});
+    if(!clearHistory(daily,requests,Number(process.env.GITHUB_RUN_ID),id=>read('runs/'+id+'/jobs'),recovered,()=>resolved))process.exitCode=1;
+    else if(resolved)console.log('Exact candidate failed-file recheck verified; full background regression remains required.');
   }catch{process.exitCode=1;}
 }
