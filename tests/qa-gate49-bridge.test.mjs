@@ -2,13 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync,writeFileSync,symlinkSync} from 'node:fs';
 import {generateKeyPairSync} from 'node:crypto';
-import {makePlan,fileId,workflowPath} from '../scripts/qa-gate49-proof.mjs';
-import {createGate49Bridge,verifyJoinedPermit} from '../scripts/qa-gate49-bridge.mjs';
+import {makePlan,minimumTests,fileId,workflowPath} from '../scripts/qa-gate49-proof.mjs';
+import {createGate49Bridge,verifyJoinedPermit,createPermitConsumer} from '../scripts/qa-gate49-bridge.mjs';
 const history=JSON.parse(readFileSync(new URL('../experiments/gate49/manifest.json',import.meta.url)));
 const files=history.inventory.map(x=>x.file);
 const p=makePlan({bindings:{candidate:'a'.repeat(40),baseline:'b'.repeat(40),controller:'c'.repeat(40),lock:'d'.repeat(64),runId:11,attempt:1,workflowId:22,workflow:workflowPath,repository:'owner/repo',node:'v22.22.0',platform:'linux',arch:'x64'},tracked:files,discovered:files,history});
-const counts={tests:1,failed:0,passed:1,cancelled:0,skipped:0,todo:0,topLevel:1,suites:0};
-function receipt(id){return {protocol:'formal-core-shard-v1',bindings:p.bindings,planDigest:p.digest,part:id,build:{normalized:'e'.repeat(64),files:100,release:'f'.repeat(24)},elapsedMs:10,rows:p.parts[id].files.map(f=>({id:fileId(f),first:{...counts},final:{...counts},retry:false}))};}
+const counts=f=>({tests:minimumTests(f),failed:0,passed:minimumTests(f),cancelled:0,skipped:0,todo:0,topLevel:minimumTests(f),suites:0});
+function receipt(id){return {protocol:'formal-core-shard-v1',bindings:p.bindings,planDigest:p.digest,part:id,build:{normalized:'e'.repeat(64),files:100,release:'f'.repeat(24)},elapsedMs:10,rows:p.parts[id].files.map(f=>({id:fileId(f),first:counts(f),final:counts(f),retry:false}))};}
 const origin={jobId:100,artifactId:200,archiveSha256:'5'.repeat(64)};
 const verify=(bridge,local,permit)=>verifyJoinedPermit({plan:p,local,permit,publicKey:bridge.childEnv.QA_GATE49_PUBLIC_KEY});
 function bridge(t){const x=createGate49Bridge(p);t.after(()=>x.close());return x;}
@@ -21,3 +21,7 @@ test('external failure is signed failure and not accepted',async t=>{const b=bri
 test('missing external after bounded wait fails closed',async t=>{const b=bridge(t),l=receipt(0);writeFileSync(b.childEnv.QA_GATE49_LOCAL_PATH,JSON.stringify(l));let clock=1;const permit=await b.run({reader:async()=>({status:'pending'}),now:()=>clock,pause:async ms=>clock+=ms,pollMs:2,maxMs:100,localGraceMs:6});assert.equal(permit.body.reason,'deadline');assert.throws(()=>verify(b,l,permit));});
 test('local symlink rejected before network',async t=>{const b=bridge(t);symlinkSync(b.childEnv.QA_GATE49_PLAN_PATH,b.childEnv.QA_GATE49_LOCAL_PATH);let n=0;const permit=await b.run({reader:async()=>{n++;return {status:'pending'};}});assert.equal(permit.body.reason,'local-failed');assert.equal(n,0);});
 test('abort cannot become success',async t=>{const b=bridge(t),controller=new AbortController();controller.abort();const permit=await b.run({signal:controller.signal});assert.equal(permit.body.reason,'aborted');assert.throws(()=>verify(b,receipt(0),permit));});
+
+test('late remote result after monotonic deadline never signs success',async t=>{const b=bridge(t),l=receipt(0);writeFileSync(b.childEnv.QA_GATE49_LOCAL_PATH,JSON.stringify(l));let clock=1;const permit=await b.run({reader:async()=>{clock=21;return {status:'verified',receipt:receipt(1),origin};},now:()=>clock,maxMs:100,localGraceMs:20});assert.equal(permit.body.reason,'deadline');});
+test('hung reader is terminated by deadline',async t=>{const b=bridge(t);let aborted=false;const permit=await b.run({reader:({signal})=>new Promise(()=>{signal.addEventListener('abort',()=>aborted=true,{once:true});}),maxMs:20});assert.equal(permit.body.reason,'deadline');assert.ok(aborted);});
+test('signed permit expires and consumer is single use',t=>{const b=bridge(t),l=receipt(0),r=receipt(1),permit=b.finish(l,r,origin,{wallNow:()=>100,leaseMs:10}),args={plan:p,local:l,permit,publicKey:b.childEnv.QA_GATE49_PUBLIC_KEY,wallNow:()=>105},consume=createPermitConsumer();assert.equal(consume(args).aggregate.tests,3952);assert.throws(()=>consume(args));assert.throws(()=>verifyJoinedPermit({...args,wallNow:()=>110}));});

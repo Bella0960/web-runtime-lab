@@ -3,6 +3,7 @@
 // until the product adapter and trusted-controller integration are reviewed.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {readFileSync} from 'node:fs';
 
 const sha = x => typeof x==='string' && /^[0-9a-f]{40}$/.test(x);
 const hash = x => typeof x==='string' && /^[0-9a-f]{64}$/.test(x);
@@ -12,6 +13,14 @@ const sorted = xs => [...xs].sort();
 const unique = xs => new Set(xs).size===xs.length;
 const digest = x => createHash('sha256').update(x).digest('hex');
 export const fileId = x => digest(x).slice(0,16);
+const historical=JSON.parse(readFileSync(new URL('../experiments/gate49/baseline-test-counts.json',import.meta.url)));
+const floors=Object.freeze(historical.counts);
+assert.equal(historical.sourceCommit,'8bc49f9789e254b56a0441c9a688459e47d20501');
+assert.equal(historical.experimentRun,52755699381);
+assert.equal(Object.keys(floors).length,552);
+assert.ok(Object.values(floors).every(num));
+assert.equal(Object.values(floors).reduce((a,b)=>a+b,0),3952);
+export const minimumTests=file=>floors[file]??1;
 export const workflowPath = '.github/workflows/reusable-qa-request.yml';
 const countFields = ['tests','failed','passed','cancelled','skipped','todo','topLevel','suites'];
 const retryable = new Set(['tests/animated-beauty.browser.test.mjs','tests/desktop-dock-global-style.browser.test.mjs','tests/workbench-complete-beauty.browser.test.mjs']);
@@ -57,6 +66,7 @@ export function makePlan({bindings,tracked,discovered,history}){
   eq(history.baselineRun,52744166754);
   const baseline=history.inventory.map(x=>x.file);
   assert.ok(unique(baseline)&&baseline.length===552);
+  sameFiles(baseline,Object.keys(floors));
   eq(history.shards.length,2);
   sameFiles(history.shards.flatMap(s=>s.files),baseline);
   const inv=checkedInventory(tracked,discovered,baseline);
@@ -75,6 +85,7 @@ export function checkPlan(plan) {
   assert.equal(p.protocol,'formal-core-plan-v1');eq(p.bindings,binding(p.bindings));
   eq(p.local,0);eq(p.external,1);
   assert.ok(p.inventory.length>=552&&unique(p.inventory)&&p.inventory.every(pathOk));
+  assert.ok(Object.keys(floors).every(f=>p.inventory.includes(f)));
   eq(p.parts.length,2);eq(p.parts.map(x=>x.id),[0,1]);
   sameFiles(p.parts.flatMap(x=>x.files),p.inventory);
   assert.ok(p.parts.every(s=>s.files.length>0));
@@ -94,6 +105,7 @@ export function validateReceipt(plan,receipt,partId) {
   for(const r of receipt.rows){
     const file=expected.get(r.id);assert.ok(file);
     assert.ok(countsOk(r.first));clean(r.final);
+    assert.ok(r.first.tests>=minimumTests(file)&&r.final.tests>=minimumTests(file),'historical test floor not met');
     // The first run cannot contain skips/cancellations/todos even when retryable.
     eq(r.first.cancelled,0);eq(r.first.skipped,0);eq(r.first.todo,0);
     if(r.retry===true){
@@ -122,6 +134,10 @@ export function validateExternalOrigin({plan,run,job,artifact,archiveSha256}) {
   eq(artifact.name,'gate49-formal-'+b.runId+'-'+b.attempt+'-'+b.candidate);
   eq(artifact.workflow_run?.id,b.runId);eq(artifact.workflow_run?.head_sha,b.controller);
   assert.ok(hash(archiveSha256));eq(artifact.digest,'sha256:'+archiveSha256);
+  // This exact completion marker must be emitted by the trusted workflow step
+  // using the upload-artifact outputs, not by the candidate or its logs.
+  const steps=job.steps?.filter(s=>s.name==='Gate 49 proof uploaded '+artifact.id+' '+archiveSha256);
+  assert.ok(steps?.length===1&&steps[0].status==='completed'&&steps[0].conclusion==='success','missing job-bound artifact upload proof');
   return {jobId:job.id,artifactId:artifact.id,archiveSha256};
 }
 export function reconcile(plan,local,external){

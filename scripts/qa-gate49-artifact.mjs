@@ -41,13 +41,13 @@ export function decodeProofArchive(bytes) {
     return JSON.parse(data.stdout);
   }finally{rmSync(dir,{recursive:true,force:true});}
 }
-export async function readExternalProof({plan,token,fetchImpl=fetch}){
+export async function readExternalProof({plan,token,fetchImpl=fetch,signal}){
   checkPlan(plan);assert.ok(typeof token==='string'&&token.length>0);
   const b=plan.bindings;
   const base='https://api.github.com/repos/'+b.repository;
   const headers={Authorization:'Bearer '+token,Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'};
   const get=async (url,opts) => {
-    try{return await fetchImpl(url,{...opts,signal:AbortSignal.timeout(20000)});}
+    try{return await fetchImpl(url,{...opts,signal:signal?AbortSignal.any([signal,AbortSignal.timeout(20000)]):AbortSignal.timeout(20000)});}
     catch {throw Error('trusted GitHub read failed');}
   };
   const json=async path=>{
