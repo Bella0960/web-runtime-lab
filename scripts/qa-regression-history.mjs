@@ -4,6 +4,7 @@ import {execFileSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 import {readFileSync} from 'node:fs';
 import {RECOVERY,exactFailedRun,exactReconciliationRun} from './qa-reconcile-696.mjs';
+import {RECOVERY as RECOVERY699,exactFailedRun as exactFailedRun699,exactReconciliationRun as exactReconciliationRun699} from './qa-reconcile-699.mjs';
 
 // A discovery-only failed poll cannot have deployed or launched regression.
 // Match the complete known controller job graph; a renamed, new, missing or
@@ -54,7 +55,8 @@ export function clearHistory(daily,requests,current,loadJobs,recovered=()=>false
     if(run.conclusion!=='success'){
       if(failedBeforeHandoff(run,jobs))continue;
       // Only this immutable recovery may substitute the completed safety proof.
-      if(run.id===RECOVERY.run&&exactFailedRun(run,jobs)&&recovered()===true)return true;
+      if(run.id===RECOVERY.run&&exactFailedRun(run,jobs)&&recovered(RECOVERY.run)===true)return true;
+      if(run.id===RECOVERY699.run&&exactFailedRun699(run,jobs)&&recovered(RECOVERY699.run)===true)return true;
       return false;
     }
     const release=jobs.find(job=>job.steps?.some(step=>
@@ -74,15 +76,18 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
   try {
     const daily=JSON.parse(readFileSync(process.argv[2],'utf8'));
     const requests=read('workflows/reusable-qa-request.yml/runs?branch=main&per_page=10');
-    const recovered=()=>{
-      const page=read('workflows/qa-reconcile-696.yml/runs?branch=main&per_page=1');
+    const recovered=id=>{
+      const suffix=id===RECOVERY.run?'696':id===RECOVERY699.run?'699':null;
+      if(!suffix)return false;
+      const verify=suffix==='696'?exactReconciliationRun:exactReconciliationRun699;
+      const page=read('workflows/qa-reconcile-'+suffix+'.yml/runs?branch=main&per_page=1');
       const run=page.workflow_runs?.[0];
-      if(!run||!Number.isSafeInteger(run.id)||!exactReconciliationRun(run,jobsFor(run.id)))return false;
+      if(!run||!Number.isSafeInteger(run.id)||!verify(run,jobsFor(run.id)))return false;
       const current=process.env.GITHUB_SHA;
       if(!/^[0-9a-f]{40}$/.test(current)||!/^[0-9a-f]{40}$/.test(run.head_sha))return false;
       const comparison=api('compare/'+run.head_sha+'...'+current);
       if(comparison.merge_base_commit?.sha!==run.head_sha)return false;
-      for(const path of ['.github/workflows/qa-reconcile-696.yml','scripts/qa-reconcile-696.mjs']){
+      for(const path of ['.github/workflows/qa-reconcile-'+suffix+'.yml','scripts/qa-reconcile-'+suffix+'.mjs']){
         const prev=api('contents/'+path+'?ref='+run.head_sha),now=api('contents/'+path+'?ref='+current);
         if(prev.type!=='file'||now.type!=='file'||prev.sha!==now.sha)return false;
       }
