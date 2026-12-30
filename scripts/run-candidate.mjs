@@ -3,7 +3,7 @@ import {allowScope,timingReader,webkitPhases} from './qa-scope.mjs';
 import {appendFileSync} from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, readSync, statSync, openSync, closeSync, unlinkSync, realpathSync } from 'node:fs';
-import { summarizeSealedFailure, summarizeSealedNodeFailures, summarizeSealedBrowserFailure, createSealedGateProgress } from './sealed-failure-summary.mjs';
+import { receiptStage, summarizeSealedFailure, summarizeSealedNodeFailures, summarizeSealedBrowserFailure, createSealedGateProgress, formatSealedFailureAnnotation } from './sealed-failure-summary.mjs';
 import { assertApprovedQaTarget } from './qa-target-guard.mjs';
 import { validateEcoPerformanceReceipt } from './eco-performance-receipt.mjs';
 import { join, resolve } from 'node:path';
@@ -188,6 +188,7 @@ try {
     const timeout = setTimeout(() => {
       timedOut = true;
       if(lastGate?.status==='start') console.error('SEALED_QA_GATE_TIMEOUT:'+lastGate.number+'/'+lastGate.total);
+      if(lastGate?.status==='start') progressRows.push({...lastGate,status:'fail',elapsedMs:Math.round(performance.now()-gateStart)});
       child.kill('SIGTERM');
     }, 75 * 60 * 1000);
     let finished = false;
@@ -212,9 +213,12 @@ try {
     try { if (length) readSync(reader, bytes, 0, length, size - length); }
     finally { closeSync(reader); }
     const sealedLog = bytes.toString('utf8');
-    const stage = summarizeSealedFailure(releaseSource, sealedLog, {
+    const stage = receiptStage(progressRows, summarizeSealedFailure(releaseSource, sealedLog, {
       timedOut: result.error?.code === 'ETIMEDOUT'
-    });
+    }));
+    const diagnostic = [...sealedLog.matchAll(/^QA_ENGINE:(chromium|webkit):(dependencies|download|permission|path|timeout|launch|package-state|cache-ok|ready)$/gm)].at(-1);
+    if (diagnostic) console.warn('::warning::QA browser last phase ' + diagnostic[1] + ' ' + diagnostic[2]);
+    let failureLocations = [];
     // Any failed Node-based gate may emit TAP failures, not only the full
     // Node suite at gate 18. Only allowlisted test paths and fixed codes
     // leave the ephemeral runner; never echo raw npm/Node logs.
@@ -262,6 +266,7 @@ try {
             .filter(item => item.isFile()).map(item => item.name)
         : [];
       const locations = summarizeSealedNodeFailures(sealedLog, files);
+      failureLocations = locations;
       if (locations.length) {
         console.error('Sanitized failing test locations (test titles and values withheld):');
         for (const item of locations) {
@@ -307,6 +312,22 @@ try {
         || (stage === 'post-test-safety-gate' && safeCauses.find(([, pattern]) => pattern.test(sealedLog)));
       console.error('Sanitized QA ' + (stage === 'initial-safety-gate' ? 'initial' : 'post-test') + ' safety category: ' +
         (matched ? matched[0] : 'other-guard'));
+    }
+    // Public annotation + step summary: only the fixed stage label and
+    // allowlisted test locations. Plain console lines never become
+    // annotations, which left sealed failures invisible outside the log.
+    console.error(formatSealedFailureAnnotation(stage, failureLocations));
+    if (process.env.GITHUB_STEP_SUMMARY) {
+      try {
+        const rows = failureLocations.slice(0, 10)
+          .map(item => '| tests/' + item.file + ' | ' + item.line + ' | ' + item.code + ' |');
+        appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+          ['## QA sealed failure', '', 'Stage: `' + stage + '`', '',
+            ...(rows.length
+              ? ['File | Line | Code', '---|---|---', ...rows]
+              : ['No safely extractable failing test locations.']),
+            ''].join('\n'));
+      } catch { /* summary must never mask the original failure */ }
     }
     throw new Error('Candidate validation stopped at ' + stage +
       '; private logs were withheld');

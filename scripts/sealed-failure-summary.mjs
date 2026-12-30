@@ -16,6 +16,15 @@ export function summarizeSealedFailure(releaseSource, sealedLog, { timedOut = fa
     }));
   const stopped = String(sealedLog).split(/\r?\n/)
     .reverse().find(line => line.includes('QA release stopped:')) || '';
+  // Gate 49 is declared as `node --test --test-concurrency=3` but the
+  // candidate runner rewrites it to the verified full-regression wrapper,
+  // so the terminal line names the wrapper instead. Without this mapping
+  // a gate-49 failure fell through to regression-unclassified and the
+  // public annotation never showed which gate failed.
+  if (gates.length >= 49 &&
+      stopped.includes('QA release stopped: node scripts/qa-full-regression.mjs failed (exit ')) {
+    return 'gate-49-of-' + gates.length + '-tests';
+  }
   for (const [index, gate] of gates.entries()) {
     const command = gate.command + ' ' + gate.arguments.join(' ');
     if (!stopped.includes('QA release stopped: ' + command + ' failed (exit ')) continue;
@@ -140,4 +149,40 @@ export function createSealedGateProgress({stopOnFail=true}={}) {
     }
     return out;
   };
+}
+
+
+// One-line GitHub workflow annotation carrying only the fixed stage label
+// and allowlisted test locations. Console lines are log-only and never
+// become annotations, so a sealed failure was invisible in the public
+// annotation list; this is the minimal sanitized surface. Test titles,
+// assertion values, paths outside tests/, and raw log text are excluded
+// by construction: every field is re-validated against an allowlist and
+// workflow-command metacharacters are percent-escaped.
+const ANNOTATION_CODES = new Set([
+  'TEST_FAILURE', 'ERR_ASSERTION', 'ERR_TEST_FAILURE',
+  'ERR_MODULE_NOT_FOUND', 'MODULE_NOT_FOUND'
+]);
+export function formatSealedFailureAnnotation(stage, locations = []) {
+  const safeStage = /^[a-z0-9][a-z0-9-]{0,63}$/.test(String(stage || ''))
+    ? String(stage) : 'unclassified-private-failure';
+  const safeLocations = (Array.isArray(locations) ? locations : [])
+    .filter(item => item &&
+      /^[a-z0-9][a-z0-9._-]{0,90}\.test\.(?:mjs|js)$/i.test(String(item.file || '')) &&
+      Number.isSafeInteger(item.line) && item.line >= 1 && item.line <= 999999 &&
+      ANNOTATION_CODES.has(String(item.code || '')))
+    .slice(0, 10)
+    .map(item => 'tests/' + item.file + ':' + item.line + '[' + item.code + ']');
+  const message = 'stage=' + safeStage +
+    (safeLocations.length ? '; locations=' + safeLocations.join(',') : '; locations=none-extractable');
+  return '::error title=QA sealed failure::' +
+    message.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+}
+// The ordered FD receipt survives command rewrites, inline JS and truncated logs.
+export function receiptStage(rows, fallback) {
+  const failed = rows.filter(row => row.status === 'fail');
+  if (failed.length !== 1) return fallback;
+  const {number,total} = failed[0];
+  const prefix = 'gate-' + number + '-of-' + total + '-';
+  return fallback.startsWith(prefix) ? fallback : prefix + 'tests';
 }

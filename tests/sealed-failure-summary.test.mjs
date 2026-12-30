@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { summarizeSealedFailure, summarizeSealedNodeFailures, summarizeSealedBrowserFailure, createSealedGateProgress } from '../scripts/sealed-failure-summary.mjs';
+import { summarizeSealedFailure, summarizeSealedNodeFailures, summarizeSealedBrowserFailure, createSealedGateProgress, formatSealedFailureAnnotation } from '../scripts/sealed-failure-summary.mjs';
 import { spawn } from 'node:child_process';
 
 const source = `const TESTS = [
@@ -203,4 +203,40 @@ test('isolated verify runner relays only dedicated numeric progress, honors resu
   const status=await new Promise((resolve,reject)=>{child.once('close',resolve);child.once('error',reject)});
   const rendered=Buffer.concat(out).toString();assert.equal(status,0,rendered);assert.match(rendered,/SEALED_QA_GATE:1\/1:start:0ms/);assert.match(rendered,/SEALED_QA_GATE:1\/1:pass:4ms/);assert.doesNotMatch(rendered,/SECRET_SYNTHETIC|fail:1/);assert.equal(readdirSync(root).filter(n=>n.startsWith('sealed-')).length,0);
  }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+
+
+test('gate 49 wrapper command maps to gate-49 instead of unclassified', () => {
+  const gates = Array.from({ length: 51 }, (_, i) =>
+    i === 48 ? "  ['node', ['--test', '--test-concurrency=3']],"
+             : "  ['node', ['tests/gate-" + i + ".test.mjs']],").join('\n');
+  const release = 'const TESTS = [\n' + gates + '\n];';
+  const log = 'QA_TEST_PLAN:standard\n' +
+    'QA release stopped: node scripts/qa-full-regression.mjs failed (exit 1): private detail';
+  assert.equal(summarizeSealedFailure(release, log), 'gate-49-of-51-tests');
+});
+
+test('sealed failure annotation carries only stage and allowlisted locations', () => {
+  const line = formatSealedFailureAnnotation('gate-49-of-51-tests', [
+    { file: 'footprint-persona-mobile.browser.test.mjs', line: 91, code: 'ERR_ASSERTION' },
+    { file: 'evil.test.mjs\n::error::injected', line: 1, code: 'ERR_ASSERTION' },
+    { file: 'ok.test.mjs', line: 2, code: 'SECRET_CODE' },
+    { file: '../secret.test.mjs', line: 3, code: 'TEST_FAILURE' }
+  ]);
+  assert.equal(line, '::error title=QA sealed failure::stage=gate-49-of-51-tests; ' +
+    'locations=tests/footprint-persona-mobile.browser.test.mjs:91[ERR_ASSERTION]');
+  assert.doesNotMatch(line, /injected|SECRET/);
+  assert.equal(formatSealedFailureAnnotation('bad stage::x', []),
+    '::error title=QA sealed failure::stage=unclassified-private-failure; locations=none-extractable');
+});
+
+import { receiptStage, createSealedGateProgress as progressParser } from '../scripts/sealed-failure-summary.mjs';
+test('all 51 positions survive rewritten commands and private output truncation', () => {
+  const parse = progressParser({stopOnFail:false});
+  for(let i=1;i<=51;i++){
+    const rows=parse('QA_GATE_PROGRESS:'+i+':51:start:0\nQA_GATE_PROGRESS:'+i+':51:fail:1234\n');
+    assert.equal(rows[1].elapsedMs,1234);
+    assert.equal(receiptStage(rows,'regression-unclassified'),'gate-'+i+'-of-51-tests');
+  }
 });
