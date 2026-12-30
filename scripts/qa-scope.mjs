@@ -2,6 +2,7 @@ import {redirectAlias,exactComposerGap} from './qa-r21-surface-proof.mjs';
 import {liveSha} from './qa-candidate-pull.mjs';
 import {reviewedPilotBase,exactTakeoutEdit} from './qa-takeout-review.mjs';
 import {trustedGuideSurface,reviewedSurfacePlan} from './qa-reviewed-surface-v4.mjs';
+import {trustedFileTicketPolicy,fileTicketRunner,fileTicketPlan} from './qa-file-ticket-review.mjs';
 import {execFileSync} from 'node:child_process';
 
 // Keep approval of both executable policy blobs on the controller side.
@@ -59,6 +60,10 @@ export function trustedScope(base, head, git) {
     git('merge-base','--is-ancestor',base,head);
     const runner='scripts/qa-direct-release.mjs';
     const runnerRow=git('ls-tree',head,'--',runner);
+    if(runnerRow==='100644 blob '+fileTicketRunner+'\t'+runner+'\n'){
+      if(git('ls-tree',head,'--','scripts/qa-release-plan.mjs')!=='100644 blob '+fileTicketPlan+'\tscripts/qa-release-plan.mjs\n')return false;
+      return trustedFileTicketPolicy(base,head,git);
+    }
     const third=runnerRow==='100644 blob '+thirdReview.get(runner)+'\t'+runner+'\n';
     if(third && git('ls-tree',head,'--','scripts/qa-release-plan.mjs')==='100644 blob '+reviewedSurfacePlan+'\tscripts/qa-release-plan.mjs\n')return trustedGuideSurface(base,head,git);
     const next=third||runnerRow==='100644 blob '+secondReview.get(runner)+'\t'+runner+'\n';
