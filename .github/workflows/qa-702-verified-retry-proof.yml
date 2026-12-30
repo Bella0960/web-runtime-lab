@@ -1,0 +1,61 @@
+name: Exact 702 verified failed-file retry injection
+on:
+  push:
+    branches: [qa/702-verified-retry-proof]
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verified real Node22 runner and actual injected failures
+        env:
+          SOURCE_REPOSITORY: ${{ secrets.CANDIDATE_REPOSITORY }}
+        run: |
+          set -euo pipefail
+          git clone --no-checkout --no-tags "https://github.com/$SOURCE_REPOSITORY.git" candidate >/dev/null 2>&1
+          cd candidate
+          git checkout --detach 3f15f8277f05a0d2d553d7977126b7f0fb60b874 >/dev/null 2>&1
+          test "$(git rev-parse HEAD)" = 3f15f8277f05a0d2d553d7977126b7f0fb60b874
+          node --test tests/qa-full-regression-retry.test.mjs
+          src="$PWD"
+          for fixture in intermittent unknown skip persistent; do
+            root="$RUNNER_TEMP/qa-retry-$fixture"
+            mkdir -p "$root/scripts" "$root/tests"
+            cp "$src/scripts/qa-full-regression.mjs" "$src/scripts/qa-timings.mjs" "$root/scripts/"
+            cd "$root"
+            cat > tests/ordinary.test.mjs <<'JS'
+          import test from 'node:test';import assert from 'node:assert/strict';test('ordinary untouched',()=>assert.ok(true));
+          JS
+            if [ "$fixture" = unknown ]; then f=tests/unknown.test.mjs; else f=tests/animated-beauty.browser.test.mjs; fi
+            case "$fixture" in
+              intermittent)
+                cat > "$f" <<'JS'
+          import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';
+          test('pass after exactly one attempted failure',()=>{const seen=fs.existsSync('witness');if(!seen)fs.writeFileSync('witness','first');assert.ok(seen);});test('also runs',()=>assert.ok(true));
+          JS
+                ;;
+              unknown|persistent)
+                printf "import test from 'node:test';import assert from 'node:assert/strict';test('permanent failure',()=>assert.fail('fixture'));\n" > "$f"
+                ;;
+              skip)
+                printf "import test from 'node:test';test('not tested',{skip:true},()=>{});\n" > "$f"
+                ;;
+            esac
+            result=0
+            node scripts/qa-full-regression.mjs > "$RUNNER_TEMP/qa-retry-$fixture.log" 2>&1 || result=$?
+            echo "RETRY_FIXTURE $fixture result=$result"
+            grep -E '^QA_FAILED_FILE_RETRY_(START|PASSED|FAILED):|^QA full regression verified' "$RUNNER_TEMP/qa-retry-$fixture.log" || true
+            if [ "$fixture" = intermittent ]; then
+              test "$result" = 0
+              test "$(grep -c '^QA_FAILED_FILE_RETRY_START:' "$RUNNER_TEMP/qa-retry-$fixture.log")" = 1
+              grep -q '^QA_FAILED_FILE_RETRY_PASSED:' "$RUNNER_TEMP/qa-retry-$fixture.log"
+            else
+              test "$result" != 0
+              if [ "$fixture" = persistent ]; then grep -q '^QA_FAILED_FILE_RETRY_FAILED:' "$RUNNER_TEMP/qa-retry-$fixture.log"; else ! grep -q '^QA_FAILED_FILE_RETRY_START:' "$RUNNER_TEMP/qa-retry-$fixture.log"; fi
+            fi
+          done
