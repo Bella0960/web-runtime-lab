@@ -1,0 +1,46 @@
+name: Exact 700 and 701 failing browser diagnostics
+on:
+  push:
+    branches: [qa/700-701-exact-browser-failures]
+permissions:
+  contents: read
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sha: '66d3f23d3cda65289645a5422f7b593e503d73a3'
+            file: 'desktop-dock-global-style.browser.test.mjs'
+          - sha: 'fd19ba34398c976587c9f3627b658c3ee440fb38'
+            file: 'animated-beauty.browser.test.mjs'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Exact source, no deploy credentials
+        env:
+          SOURCE_REPOSITORY: ${{ secrets.CANDIDATE_REPOSITORY }}
+          CANDIDATE: ${{ matrix.sha }}
+        run: |
+          set -euo pipefail
+          git clone --no-checkout --no-tags "https://github.com/$SOURCE_REPOSITORY.git" candidate >/dev/null 2>&1
+          cd candidate
+          git checkout --detach "$CANDIDATE" >/dev/null 2>&1
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          npm ci --no-audit --no-fund > "$RUNNER_TEMP/npm.log" 2>&1
+          npm run build > "$RUNNER_TEMP/build.log" 2>&1
+          npx --no-install playwright install chromium > "$RUNNER_TEMP/chromium.log" 2>&1
+          node scripts/qa-install-webkit.mjs > "$RUNNER_TEMP/webkit.log" 2>&1
+      - name: Original failing file with bounded safe diagnostic
+        working-directory: candidate
+        env:
+          FILE: ${{ matrix.file }}
+        run: |
+          set -euo pipefail
+          result=0
+          node --test "tests/$FILE" > "$RUNNER_TEMP/qa.log" 2>&1 || result=$?
+          grep -E '^(ok|not ok) [0-9]+ - |^# (tests|pass|fail|cancelled|skipped) [0-9]+$|tests/(desktop-dock-global-style|animated-beauty)\.browser(\.test)?\.mjs:[0-9]+:[0-9]+|TimeoutError:|AssertionError:|actual visible stable touch target absent|Dock tap .* stayed at' "$RUNNER_TEMP/qa.log" | sed -E 's#file://[^[:space:]]*/tests/#tests/#g' | cut -c1-240 | tail -35 || true
+          exit "$result"
