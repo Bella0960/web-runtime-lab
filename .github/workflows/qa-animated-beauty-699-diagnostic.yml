@@ -25,20 +25,18 @@ jobs:
           npm run build > "$RUNNER_TEMP/build.log" 2>&1
           node scripts/qa-install-webkit.mjs > "$RUNNER_TEMP/webkit.log" 2>&1
           npx --no-install playwright install chromium > "$RUNNER_TEMP/chromium.log" 2>&1
-      - name: Run unchanged exact fixture in both pinned browsers
+      - name: Same three workers and adjacent real test files
         working-directory: candidate
         run: |
           set -euo pipefail
           unset CHROMIUM_PATH BASE_URL
-          fail=0
-          for engine in chromium webkit; do
-            log="$RUNNER_TEMP/beauty-$engine.log"
-            t=$SECONDS
-            rc=0
-            ENGINE="$engine" timeout 165s node tests/animated-beauty.browser.mjs > "$log" 2>&1 || rc=$?
-            echo "BEAUTY_PROOF $engine rc=$rc seconds=$((SECONDS-t))"
-            grep -E '^uploaded real (myAvatarFrame|partnerAvatarFrame|myBubbleMotion|partnerBubbleMotion) (gif|webp|png)$|^backup original animation and alpha bytes restored$|^full scroll loaded [0-9]+ real rows$|^PASS real transparent animated frames' "$log" || true
-            grep -E '^(AssertionError|TimeoutError|TypeError|ReferenceError|Error):|[[:space:]]+at .*tests/animated-beauty.browser.mjs:[0-9]+:[0-9]+' "$log" | sed -E 's#file://[^[:space:]]*/tests/#tests/#g' | cut -c1-240 | tail -8 || true
-            if [ "$rc" != 0 ]; then fail=1; fi
+          rc=0
+          for round in 1 2 3; do
+            log="$RUNNER_TEMP/beauty-shard-$round.log"
+            result=0
+            node --test --test-concurrency=3 tests/admin-cloud-ui-core.test.mjs tests/admin-workspace.test.mjs tests/ai-forum-bottom-clearance.test.mjs tests/ai-response-parser.test.mjs tests/animated-beauty.browser.test.mjs tests/api-active-config.test.mjs tests/api-config-tools.test.mjs tests/api-connection-helpers.test.mjs tests/api-settings-editorial.test.mjs tests/app-adapters.test.mjs tests/archive-v19-snow-runtime.test.mjs tests/atmosphere-theme.test.mjs tests/avatar-frame-adaptive.browser.test.mjs tests/avatar-frame-css.browser.test.mjs > "$log" 2>&1 || result=$?
+            echo "BEAUTY_SHARD $round rc=$result"
+            grep -E '^(ok|not ok) [0-9]+ - animated decorations|^# (tests|pass|fail|cancelled|skipped) [0-9]+$|tests/animated-beauty.browser.mjs:[0-9]+:[0-9]+|TimeoutError:|AssertionError:' "$log" | sed -E 's#file://[^[:space:]]*/tests/#tests/#g' | cut -c1-240 | tail -22 || true
+            if [ "$result" != 0 ]; then rc=1; break; fi
           done
-          exit "$fail"
+          exit "$rc"
