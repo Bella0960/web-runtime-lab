@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {EventEmitter} from 'node:events';
-import {selectPilot,assertFinalInventory,validationGuard,safeValidationEnv,deploymentFingerprint,normalizedBuild,completeGates,makeValidationRecord,requireValidationRecord} from '../scripts/qa-formal-core.mjs';
+import {selectPilot,assertFinalInventory,validationGuard,safeValidationEnv,credentialedAdapterEnv,deploymentFingerprint,normalizedBuild,completeGates,makeValidationRecord,requireValidationRecord} from '../scripts/qa-formal-core.mjs';
 import {makePlan,workflowPath} from '../scripts/qa-gate49-proof.mjs';
 const candidate='a'.repeat(40),baseline='b'.repeat(40),policy={version:1,enabled:true,candidate,baseline,adapterSha256:'c'.repeat(64)};
 import {history,files} from './qa-gate49-fixture.mjs';
@@ -57,6 +57,20 @@ test('both termination signals cancel validation and listeners are removed',()=>
 test('candidate test environment never receives credentials or workflow write channels',()=>{
  const env=safeValidationEnv({PATH:'/bin',CLOUDFLARE_API_TOKEN:'x',GH_TOKEN:'y',GITHUB_TOKEN:'z',SOURCE_READ_TOKEN:'x',GITHUB_OUTPUT:'/tmp/file',GITHUB_ENV:'/tmp/env',NODE_OPTIONS:'unsafe',QA_TRUSTED_SCOPE:'1',QA_REQUIRE_FULL:'0',QA_RECEIPT_URL:'hidden'});
  assert.deepEqual(env,{PATH:'/bin',QA_ADAPTIVE_RELEASE:'1',QA_REQUIRE_FULL:'1',QA_TRUSTED_SCOPE:'0'});
+});
+test('credentialed stages preserve only explicit QA acknowledgement and verified target',()=>{
+ const env={PATH:'/bin',CANDIDATE_RELEASE_ACK:'qa-only',CLOUDFLARE_API_TOKEN:'fixture-token',CLOUDFLARE_ACCOUNT_ID:'fixture-account',FIXTURE_QA_DEPLOY_CONFIRM:'untrusted-target',GH_TOKEN:'hidden',GITHUB_TOKEN:'hidden',SOURCE_READ_TOKEN:'hidden',GITHUB_OUTPUT:'/tmp/out',QA_RECEIPT_URL:'https://example.invalid'};
+ const target={worker:'verified-preview-fixture',confirmationKey:'FIXTURE_QA_DEPLOY_CONFIRM'};
+ const out=credentialedAdapterEnv(env,target);
+ assert.equal(out.FIXTURE_QA_DEPLOY_CONFIRM,'verified-preview-fixture');
+ assert.equal(out.CANDIDATE_RELEASE_ACK,'qa-only');assert.equal(out.CLOUDFLARE_API_TOKEN,'fixture-token');
+ assert.equal(out.CLOUDFLARE_ACCOUNT_ID,'fixture-account');
+ for(const key of ['GH_TOKEN','GITHUB_TOKEN','SOURCE_READ_TOKEN','GITHUB_OUTPUT'])assert.equal(out[key],undefined);
+ assert.throws(()=>credentialedAdapterEnv({...env,CANDIDATE_RELEASE_ACK:'production'},target));
+ assert.throws(()=>credentialedAdapterEnv({...env,CLOUDFLARE_API_TOKEN:''},target));
+ assert.throws(()=>credentialedAdapterEnv(env,{...target,confirmationKey:'GH_TOKEN'}));
+ assert.equal(safeValidationEnv(out).FIXTURE_QA_DEPLOY_CONFIRM,undefined);
+ assert.equal(safeValidationEnv(out).CLOUDFLARE_API_TOKEN,undefined);
 });
 test('all 51 gates must finish in order',()=>{completeGates(gates);assert.throws(()=>completeGates(gates.slice(0,49)));const bad=structuredClone(gates);bad[48].status='skip';assert.throws(()=>completeGates(bad));const out=structuredClone(gates);out[49].number=49;assert.throws(()=>completeGates(out));});
 test('final release record binds exact plan, snapshot, all gates, raw dist & tracked source',()=>{

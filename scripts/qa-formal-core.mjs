@@ -40,6 +40,21 @@ export function safeValidationEnv(env){
  out.QA_ADAPTIVE_RELEASE='1';out.QA_REQUIRE_FULL='1';out.QA_TRUSTED_SCOPE='0';
  return out;
 }
+export function credentialedAdapterEnv(env,approvedTarget){
+ // The caller has already verified this Worker against the immutable target
+ // digest in stateOf. Reproduce the existing runner's explicit QA-only
+ // confirmation, never accept a target supplied by an input or environment.
+ assert.equal(env.CANDIDATE_RELEASE_ACK,'qa-only');
+ assert.ok(env.CLOUDFLARE_API_TOKEN&&env.CLOUDFLARE_ACCOUNT_ID);
+ const {worker,confirmationKey}=approvedTarget;
+ assert.ok(typeof worker==='string'&&worker.length>0);
+ assert.match(confirmationKey,/^[A-Z][A-Z0-9_]*_QA_DEPLOY_CONFIRM$/);
+ return {...safeValidationEnv(env),CANDIDATE_RELEASE_ACK:'qa-only',
+  [confirmationKey]:worker,
+  CLOUDFLARE_API_TOKEN:env.CLOUDFLARE_API_TOKEN,
+  CLOUDFLARE_ACCOUNT_ID:env.CLOUDFLARE_ACCOUNT_ID,
+  ...(typeof env.QA_RECEIPT_URL==='string'?{QA_RECEIPT_URL:env.QA_RECEIPT_URL}:{})};
+}
 function trackedFiles(cwd){return git(cwd,'ls-files','-z').split('\0').filter(Boolean);}
 function actualFiles(cwd,{all=false}={}){
  const files=[];
@@ -83,7 +98,10 @@ function stateOf(cwd,pilot){
  const adapter='scripts/qa-formal-core-adapter.mjs';
  assert.equal(hash(regular(cwd,adapter)),pilot.adapterSha256);
  const script=regular(cwd,'scripts/qa-direct-release.mjs').toString('utf8');
- assertApprovedQaTarget(script,regular(cwd,'wrangler.qa.jsonc').toString('utf8'));
+ const target=assertApprovedQaTarget(script,regular(cwd,'wrangler.qa.jsonc').toString('utf8'));
+ const confirmation=script.match(/assert\.equal\(process\.env\.([A-Z_][A-Z0-9_]*),\s*QA,/);
+ assert.ok(confirmation&&/^[A-Z][A-Z0-9_]*_QA_DEPLOY_CONFIRM$/.test(confirmation[1]),'existing exact QA confirmation must be preserved');
+ return {worker:target,confirmationKey:confirmation[1]};
 }
 export function deploymentFingerprint(cwd){
  cwd=realpathSync(cwd);
@@ -216,14 +234,14 @@ async function main(){
  assert.ok(cwd.startsWith(realpathSync(process.cwd())+'/'));
  const dir=join(process.env.RUNNER_TEMP,'formal-core-'+process.env.GITHUB_RUN_ID+'-'+process.env.GITHUB_RUN_ATTEMPT);
  const snapshotPath=join(dir,'snapshot.json'),planPath=join(dir,'plan.json'),recordPath=join(dir,'validated.json');
- stateOf(cwd,pilot);
+ const approvedTarget=stateOf(cwd,pilot);
  if(op==='external-check'){planFor(cwd,pilot);console.log('Exact external inventory and adapter verified.');return;}
  if(op==='external'){await externalShard(cwd,pilot,join(process.env.RUNNER_TEMP,'proof.json'));return;}
  if(op==='preflight'){
   assert.equal(process.env.CANDIDATE_RELEASE_ACK,'qa-only');assert.ok(process.env.CLOUDFLARE_API_TOKEN&&process.env.CLOUDFLARE_ACCOUNT_ID);
   mkdirSync(dir,{mode:0o700});const plan=planFor(cwd,pilot);save(planPath,plan);
   const input=join(dir,'preflight-input.json');save(input,{candidate:pilot.candidate,baseline:pilot.baseline});
-  const snapshot=await callAdapter(cwd,'preflight',input,snapshotPath,{...safeValidationEnv(process.env),CLOUDFLARE_API_TOKEN:process.env.CLOUDFLARE_API_TOKEN,CLOUDFLARE_ACCOUNT_ID:process.env.CLOUDFLARE_ACCOUNT_ID,QA_RECEIPT_URL:process.env.QA_RECEIPT_URL},AbortSignal.timeout(120000));
+  const snapshot=await callAdapter(cwd,'preflight',input,snapshotPath,credentialedAdapterEnv(process.env,approvedTarget),AbortSignal.timeout(120000));
   checkSnapshot(snapshot,pilot);return;
  }
  assert.ok(existsSync(dir));
@@ -258,7 +276,7 @@ async function main(){
   assert.equal(process.env.CANDIDATE_RELEASE_ACK,'qa-only');assert.ok(process.env.CLOUDFLARE_API_TOKEN&&process.env.CLOUDFLARE_ACCOUNT_ID);
   const record=takeRecord(recordPath);requireValidationRecord({record,plan,snapshot,fingerprint:deploymentFingerprint(cwd)});
   const input=join(dir,'publish-input.json');save(input,{plan,snapshot,record});
-  const result=await callAdapter(cwd,'publish',input,join(dir,'publication.json'),{...safeValidationEnv(process.env),CLOUDFLARE_API_TOKEN:process.env.CLOUDFLARE_API_TOKEN,CLOUDFLARE_ACCOUNT_ID:process.env.CLOUDFLARE_ACCOUNT_ID,QA_RECEIPT_URL:process.env.QA_RECEIPT_URL},AbortSignal.timeout(5*60_000));
+  const result=await callAdapter(cwd,'publish',input,join(dir,'publication.json'),credentialedAdapterEnv(process.env,approvedTarget),AbortSignal.timeout(5*60_000));
   assert.deepEqual(result,{candidate:pilot.candidate,qaOnly:true,originVerified:true});
   console.log('Isolated QA-only release passed its private safety and origin checks.');return;
  }
