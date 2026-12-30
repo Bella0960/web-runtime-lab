@@ -394,3 +394,81 @@ test('only exact post-upload failure with all 51 ordered sealed passes is recove
 
  test('exact 700 failed-file resolution cannot accept later upload, missing failure, mixed candidate or failed retest',async()=>{
 const {exactFailureLog700,exactRetestLog700}=await import('../scripts/qa-resolved-shard-700.mjs');const failed="Complete job name: QA request 66d3f23d3cda65289645a5422f7b593e503d73a3\nEXPECTED_SHA: 66d3f23d3cda65289645a5422f7b593e503d73a3\nQA_REQUIRE_FULL: 1\n2026-12-30T01:44:34.8522081Z SEALED_QA_STAGE:preflight\n2026-12-30T01:44:35.9015005Z SEALED_QA_GATE:1/51:start:0ms\n2026-12-30T01:44:36.8550263Z SEALED_QA_STAGE:regression\n2026-12-30T01:44:38.9667965Z SEALED_QA_GATE:1/51:pass:3066ms\n2026-12-30T01:44:38.9668512Z SEALED_QA_GATE:2/51:start:0ms\n2026-12-30T01:44:39.1803991Z SEALED_QA_GATE:2/51:pass:214ms\n2026-12-30T01:44:39.1804967Z SEALED_QA_GATE:3/51:start:0ms\n2026-12-30T01:44:41.2742765Z SEALED_QA_GATE:3/51:pass:2094ms\n2026-12-30T01:44:41.2743962Z SEALED_QA_GATE:4/51:start:0ms\n2026-12-30T01:44:41.7569221Z SEALED_QA_GATE:4/51:pass:482ms\n2026-12-30T01:44:41.7569809Z SEALED_QA_GATE:5/51:start:0ms\n2026-12-30T01:44:42.9203521Z SEALED_QA_GATE:5/51:pass:1164ms\n2026-12-30T01:44:42.9204032Z SEALED_QA_GATE:6/51:start:0ms\n2026-12-30T01:44:43.1034072Z SEALED_QA_GATE:6/51:pass:183ms\n2026-12-30T01:44:43.1034717Z SEALED_QA_GATE:7/51:start:0ms\n2026-12-30T01:44:43.5443356Z SEALED_QA_GATE:7/51:pass:441ms\n2026-12-30T01:44:43.5443917Z SEALED_QA_GATE:8/51:start:0ms\n2026-12-30T01:44:43.6232318Z SEALED_QA_GATE:8/51:pass:79ms\n2026-12-30T01:44:43.6232957Z SEALED_QA_GATE:9/51:start:0ms\n2026-12-30T01:44:43.6921994Z SEALED_QA_GATE:9/51:pass:69ms\n2026-12-30T01:44:43.6922731Z SEALED_QA_GATE:10/51:start:0ms\n2026-12-30T01:44:43.7967787Z SEALED_QA_GATE:10/51:pass:105ms\n2026-12-30T01:44:43.7968477Z SEALED_QA_GATE:11/51:start:0ms\n2026-12-30T01:44:44.1513008Z SEALED_QA_GATE:11/51:pass:355ms\n2026-12-30T01:44:44.1513499Z SEALED_QA_GATE:12/51:start:0ms\n2026-12-30T01:44:44.2283131Z SEALED_QA_GATE:12/51:pass:77ms\n2026-12-30T01:44:44.2283580Z SEALED_QA_GATE:13/51:start:0ms\n2026-12-30T01:45:20.9548213Z SEALED_QA_GATE:13/51:pass:36726ms\n2026-12-30T01:45:20.9548868Z SEALED_QA_GATE:14/51:start:0ms\n2026-12-30T01:45:21.0260384Z SEALED_QA_GATE:14/51:pass:71ms\n2026-12-30T01:45:21.0261007Z SEALED_QA_GATE:15/51:start:0ms\n2026-12-30T01:45:21.0929160Z SEALED_QA_GATE:15/51:pass:67ms\n2026-12-30T01:45:21.0929705Z SEALED_QA_GATE:16/51:start:0ms\n2026-12-30T01:45:35.1125307Z SEALED_QA_GATE:16/51:pass:14019ms\n2026-12-30T01:45:35.1126368Z SEALED_QA_GATE:17/51:start:0ms\n2026-12-30T01:45:35.3957753Z SEALED_QA_GATE:17/51:pass:283ms\n2026-12-30T01:45:35.3958163Z SEALED_QA_GATE:18/51:start:0ms\n2026-12-30T01:45:35.6454345Z SEALED_QA_GATE:18/51:pass:250ms\n2026-12-30T01:45:35.6455373Z SEALED_QA_GATE:19/51:start:0ms\n2026-12-30T01:45:36.1306398Z SEALED_QA_GATE:19/51:pass:485ms\n2026-12-30T01:45:36.1307089Z SEALED_QA_GATE:20/51:start:0ms\n2026-12-30T01:46:26.0565590Z SEALED_QA_GATE:20/51:pass:49926ms\n2026-12-30T01:46:26.0565995Z SEALED_QA_GATE:21/51:start:0ms\n2026-12-30T01:46:29.6954318Z SEALED_QA_GATE:21/51:pass:3639ms\n2026-12-30T01:46:29.6956149Z SEALED_QA_GATE:22/51:start:0ms\n2026-12-30T01:46:32.5053068Z SEALED_QA_GATE:22/51:pass:2810ms\n2026-12-30T01:46:32.5053642Z SEALED_QA_GATE:23/51:start:0ms\n2026-12-30T01:46:34.4719735Z SEALED_QA_GATE:23/51:pass:1967ms\n2026-12-30T01:46:34.4720125Z SEALED_QA_GATE:24/51:start:0ms\n2026-12-30T01:46:34.5500898Z SEALED_QA_GATE:24/51:pass:78ms\n2026-12-30T01:46:34.5501367Z SEALED_QA_GATE:25/51:start:0ms\n2026-12-30T01:46:36.5420521Z SEALED_QA_GATE:25/51:pass:1992ms\n2026-12-30T01:46:36.5420938Z SEALED_QA_GATE:26/51:start:0ms\n2026-12-30T01:46:36.6344021Z SEALED_QA_GATE:26/51:pass:92ms\n2026-12-30T01:46:36.6344508Z SEALED_QA_GATE:27/51:start:0ms\n2026-12-30T01:46:38.4833443Z SEALED_QA_GATE:27/51:pass:1849ms\n2026-12-30T01:46:38.4834224Z SEALED_QA_GATE:28/51:start:0ms\n2026-12-30T01:46:38.5789136Z SEALED_QA_GATE:28/51:pass:95ms\n2026-12-30T01:46:38.5789876Z SEALED_QA_GATE:29/51:start:0ms\n2026-12-30T01:46:49.1970324Z SEALED_QA_GATE:29/51:pass:10618ms\n2026-12-30T01:46:49.1970998Z SEALED_QA_GATE:30/51:start:0ms\n2026-12-30T01:46:52.0954505Z SEALED_QA_GATE:30/51:pass:2898ms\n2026-12-30T01:46:52.0955108Z SEALED_QA_GATE:31/51:start:0ms\n2026-12-30T01:46:59.4430042Z SEALED_QA_GATE:31/51:pass:7348ms\n2026-12-30T01:46:59.4430561Z SEALED_QA_GATE:32/51:start:0ms\n2026-12-30T01:47:00.9515362Z SEALED_QA_GATE:32/51:pass:1508ms\n2026-12-30T01:47:00.9515806Z SEALED_QA_GATE:33/51:start:0ms\n2026-12-30T01:47:05.7268994Z SEALED_QA_GATE:33/51:pass:4775ms\n2026-12-30T01:47:05.7269644Z SEALED_QA_GATE:34/51:start:0ms\n2026-12-30T01:47:07.1651635Z SEALED_QA_GATE:34/51:pass:1438ms\n2026-12-30T01:47:07.1652291Z SEALED_QA_GATE:35/51:start:0ms\n2026-12-30T01:47:11.8480975Z SEALED_QA_GATE:35/51:pass:4683ms\n2026-12-30T01:47:11.8481848Z SEALED_QA_GATE:36/51:start:0ms\n2026-12-30T01:47:13.7761990Z SEALED_QA_GATE:36/51:pass:1928ms\n2026-12-30T01:47:13.7762725Z SEALED_QA_GATE:37/51:start:0ms\n2026-12-30T01:47:18.8172308Z SEALED_QA_GATE:37/51:pass:5041ms\n2026-12-30T01:47:18.8172724Z SEALED_QA_GATE:38/51:start:0ms\n2026-12-30T01:47:33.6253322Z SEALED_QA_GATE:38/51:pass:14806ms\n2026-12-30T01:47:33.6254249Z SEALED_QA_GATE:39/51:start:0ms\n2026-12-30T01:47:43.9127082Z SEALED_QA_GATE:39/51:pass:10289ms\n2026-12-30T01:47:43.9128133Z SEALED_QA_GATE:40/51:start:0ms\n2026-12-30T01:47:51.4069453Z SEALED_QA_GATE:40/51:pass:7494ms\n2026-12-30T01:47:51.4070044Z SEALED_QA_GATE:41/51:start:0ms\n2026-12-30T01:47:53.5041973Z SEALED_QA_GATE:41/51:pass:2097ms\n2026-12-30T01:47:53.5042456Z SEALED_QA_GATE:42/51:start:0ms\n2026-12-30T01:48:01.0769169Z SEALED_QA_GATE:42/51:pass:7573ms\n2026-12-30T01:48:01.0769764Z SEALED_QA_GATE:43/51:start:0ms\n2026-12-30T01:48:10.8551075Z SEALED_QA_GATE:43/51:pass:9778ms\n2026-12-30T01:48:10.8551876Z SEALED_QA_GATE:44/51:start:0ms\n2026-12-30T01:48:24.7844391Z SEALED_QA_GATE:44/51:pass:13929ms\n2026-12-30T01:48:24.7845011Z SEALED_QA_GATE:45/51:start:0ms\n2026-12-30T01:48:28.9649182Z SEALED_QA_GATE:45/51:pass:4180ms\n2026-12-30T01:48:28.9649600Z SEALED_QA_GATE:46/51:start:0ms\n2026-12-30T01:48:33.5225787Z SEALED_QA_GATE:46/51:pass:4558ms\n2026-12-30T01:48:33.5226144Z SEALED_QA_GATE:47/51:start:0ms\n2026-12-30T01:48:48.1454732Z SEALED_QA_GATE:47/51:pass:14623ms\n2026-12-30T01:48:48.1455409Z SEALED_QA_GATE:48/51:start:0ms\n2026-12-30T01:49:57.0102630Z SEALED_QA_GATE:48/51:pass:68865ms\n2026-12-30T01:49:57.0103785Z SEALED_QA_GATE:49/51:start:0ms\n2026-12-30T02:04:13.2218532Z SEALED_QA_GATE:49/51:fail:856212ms\n2026-12-30T02:04:13.2683285Z   tests/workbench-complete-beauty.browser.test.mjs:8 [ERR_ASSERTION]\n2026-12-30T02:04:13.2684749Z Error: Candidate validation stopped at adaptive-tests; private logs were withheld",passed="66d3f23d3cda65289645a5422f7b593e503d73a3\n2026-12-30T02:08:35.7177994Z ok 1 - workbench integrated bubble-layers.browser.mjs chromium\n2026-12-30T02:08:35.7178669Z ok 2 - workbench integrated chat-interface-surface.browser.mjs chromium\n2026-12-30T02:08:35.7179206Z ok 3 - workbench integrated theme-package-interface.browser.mjs chromium\n2026-12-30T02:08:35.7179753Z ok 4 - workbench integrated bubble-layers.browser.mjs webkit\n2026-12-30T02:08:35.7180218Z ok 5 - workbench integrated chat-interface-surface.browser.mjs webkit\n2026-12-30T02:08:35.7180659Z ok 6 - workbench integrated theme-package-interface.browser.mjs webkit\n2026-12-30T02:08:35.7180981Z # tests 6\n2026-12-30T02:08:35.7181194Z # pass 6\n2026-12-30T02:08:35.7181371Z # fail 0\n2026-12-30T02:08:35.7181551Z # cancelled 0\n2026-12-30T02:08:35.7181732Z # skipped 0";assert.ok(exactFailureLog700(failed));assert.ok(exactRetestLog700(passed));assert.equal(exactFailureLog700(failed+'\nt SEALED_QA_STAGE:upload'),false);assert.equal(exactFailureLog700(failed.replace('workbench-complete-beauty','another-file')),false);assert.equal(exactFailureLog700(failed.replace('49/51:fail','49/51:pass')),false);assert.equal(exactRetestLog700(passed.replace('# fail 0','# fail 1')),false);assert.equal(exactRetestLog700(passed.replace('ok 6','not ok 6')),false);assert.equal(exactRetestLog700(passed.replace('66d3f23d3cda65289645a5422f7b593e503d73a3','wrong')),false);});
+test('history guard defaults to the candidate checkout the existing workflow already provides',()=>{
+  // The workflow clones the full candidate at ./candidate and validates its
+  // HEAD before this guard runs from the controller root, so the script can
+  // prove ancestry without any workflow change. Background single-slot
+  // concurrency and regression browser-cache steps remain workflow-only and
+  // are deliberately not asserted here until that change can land.
+  const clone=yaml.indexOf('git clone --no-checkout');
+  const guard=yaml.indexOf('node scripts/qa-regression-history.mjs');
+  assert.ok(clone>=0&&guard>clone,clone+','+guard);
+  const history=readFileSync(new URL('../scripts/qa-regression-history.mjs',import.meta.url),'utf8');
+  assert.match(history,/process\.env\.QA_CANDIDATE_DIR\|\|'candidate'/);
+  assert.match(history,/'merge-base','--is-ancestor'/);
+  assert.match(history,/delete gitEnv\.GH_TOKEN/);
+  assert.doesNotMatch(history,/QA_REQUIRE_FULL=0/);
+});
+
+test('one pending ancestor regression is transparent, never positive evidence',async()=>{
+  const {clearHistory,MAX_PENDING_REGRESSION_AGE_MS}=await import('../scripts/qa-regression-history.mjs');
+  assert.equal(MAX_PENDING_REGRESSION_AGE_MS,45*60*1000);
+  const CAND='c'.repeat(40),PEND='b'.repeat(40),OLD='d'.repeat(40),GONE='e'.repeat(40);
+  const NOW=Date.parse('2026-12-30T05:00:00Z');
+  const page=(...workflow_runs)=>({total_count:workflow_runs.length,workflow_runs});
+  const graph=(candidate,regression,over={})=>[
+    {name:'preflight',status:'completed',conclusion:'success',steps:[]},
+    {name:'request-contract',status:'completed',conclusion:'skipped',steps:[]},
+    {name:'Owner approval ${{ needs.preflight.outputs.sha }}',status:'completed',conclusion:'skipped',steps:[]},
+    {name:'QA request '+candidate,status:'completed',conclusion:'success',steps:[
+      {name:'Automatically select scope, validate and publish QA once',status:'completed',conclusion:'success'}]},
+    {name:'Full QA regression '+candidate,...regression}].map(j=>({...j,...(over[j.name]||{})}));
+  const run=(id,over={})=>({id,head_branch:'main',event:'push',run_attempt:1,
+    path:'.github/workflows/reusable-qa-request.yml',status:'completed',conclusion:'success',
+    created_at:new Date(NOW-10*60*1000).toISOString(),...over});
+  const pending=run(2,{status:'in_progress',conclusion:null});
+  const success=run(1,{created_at:new Date(NOW-60*60*1000).toISOString()});
+  const jobs={
+    2:graph(PEND,{status:'in_progress',conclusion:null,steps:[{name:'Run full regression outside deployment lock',status:'in_progress',conclusion:null}]}),
+    1:graph(OLD,{status:'completed',conclusion:'success',steps:[]}),
+  };
+  const pairs=new Set([PEND+'>'+CAND,GONE+'>'+PEND,GONE+'>'+CAND]);
+  const options={candidateSha:CAND,nowMs:NOW,isAncestor:(a,d)=>pairs.has(a+'>'+d)};
+  const check=(runs,map=jobs,opts=options,daily=page())=>clearHistory(daily,page(...runs),99,
+    id=>({total_count:map[id].length,jobs:map[id]}),()=>false,()=>false,opts);
+  assert.equal(check([pending,success]),true);
+  assert.equal(check([pending]),false); // pending alone proves nothing
+  assert.equal(check([pending,run(1,{conclusion:'failure'})]),false);
+  assert.equal(check([pending,run(3,{status:'queued',conclusion:null}),success],
+    {...jobs,3:jobs[2]}),false); // two pending regressions pile up
+  assert.equal(check([pending,success],jobs,{...options,isAncestor:()=>false}),false);
+  assert.equal(check([pending,success],jobs,{...options,isAncestor:()=>{throw Error('git')}}),false);
+  assert.equal(check([{...pending,created_at:new Date(NOW-MAX_PENDING_REGRESSION_AGE_MS-1).toISOString()},success]),false);
+  assert.equal(check([{...pending,created_at:new Date(NOW+1).toISOString()},success]),false);
+  assert.equal(check([pending,success],jobs,null),false); // no ancestor proof configured
+  assert.equal(check([pending,success],jobs,{...options,candidateSha:PEND}),false); // proper ancestor only
+  for(const over of [{run_attempt:2},{path:'other.yml'}])
+    assert.equal(check([{...pending,...over},success]),false,JSON.stringify(over));
+  const broken=[
+    graph(PEND,{status:'in_progress',conclusion:null,steps:[]},
+      {['QA request '+PEND]:{steps:[{name:'Automatically select scope, validate and publish QA once',status:'completed',conclusion:'failure'}]}}),
+    graph(PEND,{status:'completed',conclusion:'success',steps:[]}),
+    [...jobs[2],{name:'extra',status:'completed',conclusion:'success',steps:[]}],
+    graph(PEND,{status:'in_progress',conclusion:null,steps:[]},{preflight:{conclusion:'failure'}}),
+  ];
+  for(const map of broken)assert.equal(check([pending,success],{...jobs,2:map}),false);
+  const dailyFailed=page(run(8,{event:'schedule',conclusion:'failure',
+    path:'.github/workflows/qa-live-regression.yml'}));
+  assert.equal(check([pending,success],jobs,options,dailyFailed),false);
+  // A pending regression replaced by the single slot: transparent only when
+  // it never started and the newer pending descendant covers it.
+  const cancelled=run(4,{conclusion:'cancelled'});
+  const goneJobs=graph(GONE,{status:'completed',conclusion:'cancelled',steps:[]});
+  assert.equal(check([pending,cancelled,success],{...jobs,4:goneJobs}),true);
+  assert.equal(check([cancelled,success],{...jobs,4:goneJobs}),false);
+  assert.equal(check([pending,cancelled,success],{...jobs,4:graph(GONE,
+    {status:'completed',conclusion:'cancelled',steps:[{name:'x',status:'completed',conclusion:'cancelled'}]})}),false);
+  assert.equal(check([pending,cancelled,success],{...jobs,4:goneJobs},
+    {...options,isAncestor:(a,d)=>a===PEND&&d===CAND}),false);
+  assert.equal(check([pending,run(4,{conclusion:'failure'}),success],{...jobs,4:goneJobs}),false);
+});

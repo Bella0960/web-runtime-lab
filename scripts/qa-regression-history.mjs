@@ -34,7 +34,67 @@ function exactDailyDeferral(run,jobs){
   const expected=['Set up job','Run actions/checkout@v4','Run actions/setup-node@v4','Read canonical live source and avoid overlapping a release','Post Run actions/setup-node@v4','Post Run actions/checkout@v4','Complete job'];
   return baseline?.status==='completed'&&baseline.conclusion==='success'&&baseline.steps?.length===expected.length&&baseline.steps.every((x,i)=>x.status==='completed'&&x.conclusion==='success'&&x.name===expected[i])&&regression?.status==='completed'&&regression.conclusion==='skipped'&&(regression.steps===null||Array.isArray(regression.steps)&&regression.steps.length===0);
 }
-export function clearHistory(daily,requests,current,loadJobs,recovered=()=>false,resolvedAttempt=()=>false){
+// One pending background regression may be transparent to this guard, never
+// positive evidence: the foreground publish already succeeded, only the
+// regression job is unfinished, its candidate is a verified proper ancestor
+// of the candidate now being released, and it is at most 45 minutes old.
+// Every other run is judged exactly as before, so a failure anywhere in the
+// window (including that regression finishing red) still forces full checks
+// on the next release. A regression job replaced while pending by the
+// single-slot concurrency group is likewise transparent only when it never
+// started a step and a newer qualifying pending regression of a verified
+// descendant covers it; any other cancelled run fails closed.
+export const MAX_PENDING_REGRESSION_AGE_MS=45*60*1000;
+const SHA40=/^[0-9a-f]{40}$/;
+const PUBLISH_STEP='Automatically select scope, validate and publish QA once';
+const INCOMPLETE=new Set(['queued','in_progress','waiting','pending','requested']);
+function exactPublishedCandidate(jobs){
+  if(!Array.isArray(jobs)||jobs.length!==5)return null;
+  const one=name=>{const m=jobs.filter(j=>j?.name===name);return m.length===1?m[0]:null;};
+  const regression=jobs.filter(j=>typeof j?.name==='string'&&/^Full QA regression [0-9a-f]{40}$/.test(j.name));
+  if(regression.length!==1)return null;
+  const sha=regression[0].name.slice('Full QA regression '.length);
+  const preflight=one('preflight'),contract=one('request-contract'),request=one('QA request '+sha);
+  const approval=jobs.filter(j=>j?.name==='Owner approval '+sha||
+    j?.name==='Owner approval ${{ needs.preflight.outputs.sha }}');
+  if(!preflight||!contract||!request||approval.length!==1)return null;
+  if(preflight.status!=='completed'||preflight.conclusion!=='success')return null;
+  if(contract.status!=='completed'||contract.conclusion!=='skipped')return null;
+  if(approval[0].status!=='completed'||!['success','skipped'].includes(approval[0].conclusion))return null;
+  if(request.status!=='completed'||request.conclusion!=='success'||!Array.isArray(request.steps))return null;
+  const publish=request.steps.filter(step=>step?.name===PUBLISH_STEP);
+  if(publish.length!==1||publish[0].status!=='completed'||publish[0].conclusion!=='success')return null;
+  if(request.steps.some(step=>!['success','skipped'].includes(step?.conclusion)))return null;
+  return {sha,regression:regression[0]};
+}
+function ancestorOf(options,ancestor,descendant){
+  if(!SHA40.test(ancestor)||!SHA40.test(descendant)||ancestor===descendant||
+     typeof options?.isAncestor!=='function')return false;
+  try{return options.isAncestor(ancestor,descendant)===true;}catch{return false;}
+}
+function pendingRegressionSha(run,jobs,options){
+  if(!INCOMPLETE.has(run.status)||run.conclusion!==null||run.run_attempt!==1||
+     run.path!=='.github/workflows/reusable-qa-request.yml')return null;
+  if(!SHA40.test(options?.candidateSha??'')||!Number.isFinite(options?.nowMs))return null;
+  const created=Date.parse(run.created_at);
+  if(!Number.isFinite(created)||created>options.nowMs||
+     options.nowMs-created>MAX_PENDING_REGRESSION_AGE_MS)return null;
+  const exact=exactPublishedCandidate(jobs);
+  if(!exact||!INCOMPLETE.has(exact.regression.status)||exact.regression.conclusion!==null||
+     !Array.isArray(exact.regression.steps))return null;
+  return ancestorOf(options,exact.sha,options.candidateSha)?exact.sha:null;
+}
+function supersededRegressionSha(run,jobs,options,pendingSha){
+  if(!pendingSha||run.status!=='completed'||run.conclusion!=='cancelled'||run.run_attempt!==1||
+     run.path!=='.github/workflows/reusable-qa-request.yml')return null;
+  const exact=exactPublishedCandidate(jobs);
+  if(!exact||exact.regression.status!=='completed'||exact.regression.conclusion!=='cancelled'||
+     !(exact.regression.steps===null||
+       (Array.isArray(exact.regression.steps)&&exact.regression.steps.length===0)))return null;
+  return ancestorOf(options,exact.sha,pendingSha)&&
+    ancestorOf(options,exact.sha,options.candidateSha)?exact.sha:null;
+}
+export function clearHistory(daily,requests,current,loadJobs,recovered=()=>false,resolvedAttempt=()=>false,pendingOptions=null){
   const valid = data=>Number.isInteger(data?.total_count) && data.total_count>=0 &&
     Array.isArray(data.workflow_runs) && data.workflow_runs.length===Math.min(data.total_count,10);
   if(!valid(daily)||!valid(requests)||!Number.isSafeInteger(current))return false;
@@ -55,11 +115,18 @@ export function clearHistory(daily,requests,current,loadJobs,recovered=()=>false
       break;
     }
   }
+  let pendingSha=null;
   for(const run of requests.workflow_runs){
     if(run.id===current || run.event==='pull_request')continue;
     if(!['push','schedule','workflow_dispatch'].includes(run.event))return false;
-    if(run.status!=='completed')return false;
+    if(run.status!=='completed'){
+      if(pendingSha)return false;
+      pendingSha=pendingRegressionSha(run,jobsOf(run),pendingOptions);
+      if(!pendingSha)return false;
+      continue;
+    }
     const jobs=jobsOf(run);
+    if(supersededRegressionSha(run,jobs,pendingOptions,pendingSha))continue;
     if(run.conclusion!=='success'){
       if(failedBeforeHandoff(run,jobs))continue;
       if(run.id===PRIOR.run&&exactFailed700(run,jobs)&&resolvedAttempt()===true)continue;
@@ -103,7 +170,27 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
       return true;
     };
     const resolved=await verifyFailedShard700({repository:process.env.GITHUB_REPOSITORY,token:process.env.GH_TOKEN,candidate:process.env.EXPECTED_CANDIDATE,loadRun:id=>read('runs/'+id),loadJobs:jobsFor});
-    if(!clearHistory(daily,requests,Number(process.env.GITHUB_RUN_ID),id=>read('runs/'+id+'/jobs'),recovered,()=>resolved))process.exitCode=1;
+    // Ancestry is proven locally in the validated candidate checkout (full
+    // clone, HEAD already pinned to EXPECTED_CANDIDATE). No candidate code
+    // runs and no API token is passed to git; any doubt fails closed.
+    // The existing workflow clones the candidate at ./candidate and runs
+    // this guard from the controller root, so default to that checkout;
+    // QA_CANDIDATE_DIR may override it when a workflow sets it explicitly.
+    const candidateDir=process.env.QA_CANDIDATE_DIR||'candidate';
+    const gitEnv={...process.env,GIT_CONFIG_NOSYSTEM:'1',GIT_TERMINAL_PROMPT:'0'};
+    delete gitEnv.GH_TOKEN;delete gitEnv.GITHUB_TOKEN;
+    const git=(...args)=>execFileSync('git',['-C',candidateDir,
+      '-c','core.fsmonitor=false','-c','core.hooksPath=/dev/null',...args],
+      {encoding:'utf8',stdio:'pipe',timeout:10000,env:gitEnv});
+    let checkoutPinned=false;
+    try{checkoutPinned=SHA40.test(process.env.EXPECTED_CANDIDATE??'')&&
+      git('rev-parse','HEAD').trim()===process.env.EXPECTED_CANDIDATE;}catch{checkoutPinned=false;}
+    const isAncestor=(ancestor,descendant)=>{
+      if(!checkoutPinned||!SHA40.test(ancestor)||!SHA40.test(descendant)||ancestor===descendant)return false;
+      try{git('merge-base','--is-ancestor',ancestor,descendant);return true;}catch{return false;}
+    };
+    const pendingOptions={candidateSha:process.env.EXPECTED_CANDIDATE,isAncestor,nowMs:Date.now()};
+    if(!clearHistory(daily,requests,Number(process.env.GITHUB_RUN_ID),id=>read('runs/'+id+'/jobs'),recovered,()=>resolved,pendingOptions))process.exitCode=1;
     else if(resolved)console.log('Exact candidate failed-file recheck verified; full background regression remains required.');
   }catch{process.exitCode=1;}
 }
