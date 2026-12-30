@@ -259,12 +259,59 @@ test('second policy permits reviewed adjacent pages only with identical pinned p
   assert.equal(trustedScope(sha,head,git),false);
 });
 
+test('fourth policy pins the shipped risk-lane blobs on both revisions',async()=>{
+  const {trustedScope}=await import('../scripts/qa-scope.mjs');
+  const head='b'.repeat(40);
+  const ids={'scripts/qa-direct-release.mjs':'5f31bf6886eccef17bb86ecdd36709d3454cff98',
+    'scripts/qa-release-plan.mjs':'63e00b3081b00e1a67ab1a285cddd38960eff4e8',
+    'scripts/qa-timings.mjs':'d93899328779915216c980d36e9e32e0994bdc04',
+    'scripts/qa-install-webkit.mjs':'37d431af02da84f86310074462c9db6a8fa05f56'};
+  let diff='M\0music/music.html\0';
+  const git=(cmd,...args)=>{
+    const path=args.at(-1);
+    if(cmd==='diff')return diff;
+    if(cmd==='ls-tree')return '100644 blob '+(ids[path]||sha)+'\t'+path+'\n';
+  };
+  assert.equal(trustedScope(sha,head,git),true);
+  // Any pinned policy drift on head, including the unchanged WebKit
+  // installer, drops back to the full path.
+  for(const path of Object.keys(ids)){
+    const pinned=ids[path];ids[path]=head;
+    assert.equal(trustedScope(sha,head,git),false,path);
+    ids[path]=pinned;
+  }
+  // The base revision must carry the same fourth-review blobs; a candidate
+  // cannot borrow the lane against an older policy baseline.
+  const baseDrift=(cmd,...args)=>{
+    if(cmd==='ls-tree'&&args[0]===sha&&args.at(-1)==='scripts/qa-timings.mjs')
+      return '100644 blob '+head+'\tscripts/qa-timings.mjs\n';
+    return git(cmd,...args);
+  };
+  assert.equal(trustedScope(sha,head,baseDrift),false);
+  for(const blocked of ['M\0shared/js/runtime.js\0','M\0scripts/qa-release-plan.mjs\0',
+    'A\0music/music.html\0','M\0music/music.html\0M\0library/library.html\0M\0diary/diary.html\0M\0games/cooking.html\0']){
+    diff=blocked;
+    assert.equal(trustedScope(sha,head,git),false,blocked);
+  }
+});
+
 test('profile stream accepts only known numeric timing and fixed install outcomes',async()=>{
   const {timingReader}=await import('../scripts/qa-scope.mjs');
   const output=[],read=timingReader(new Set(['a'.repeat(16)]),x=>output.push(x));
   read('private\n# QA_TIME:FILE:aaaaaaaa');
   read('aaaaaaaa:1:200\n# QA_TIME:CASE:bbbbbbbbbbbbbbbb:1:4\nQA_WEBKIT_INSTALL_ATTEMPT:2:success\nQA_WEBKIT_INSTALL_ATTEMPT:1:other\n');
   assert.deepEqual(output,['QA_TIME:FILE:aaaaaaaaaaaaaaaa:1:200','QA_WEBKIT_INSTALL_ATTEMPT:2:success']);
+});
+
+test('profile stream exposes only fixed risk-lane budget pairs',async()=>{
+  const {timingReader}=await import('../scripts/qa-scope.mjs');
+  const output=[],read=timingReader(new Set(),x=>output.push(x));
+  read('QA_TEST_LANE:express budgetMin=1-3\nQA_TEST_LANE:normal budgetMin=3-5\n'+
+    'QA_TEST_LANE:core budgetMin=8-15\nQA_TEST_LANE:express budgetMin=8-15\n'+
+    'QA_TEST_LANE:fast budgetMin=1-3\nQA_TEST_LANE_REASON:music/music.html: logic\n'+
+    'QA_TEST_LANE:normal budgetMin=3-5 trailing\n');
+  assert.deepEqual(output,['QA_TEST_LANE:express budgetMin=1-3',
+    'QA_TEST_LANE:normal budgetMin=3-5','QA_TEST_LANE:core budgetMin=8-15']);
 });
 
 test('a no-op, verify, partial history or unresolved background regression never clears risk',async()=>{
