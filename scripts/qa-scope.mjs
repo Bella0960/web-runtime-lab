@@ -22,6 +22,16 @@ const thirdReview = new Map([
   ['scripts/qa-timings.mjs','4ffd439d0466dba43fd361e342167a7ad54d8c03'],
   ['scripts/qa-install-webkit.mjs','37d431af02da84f86310074462c9db6a8fa05f56']
 ]);
+// Fourth review: the risk-lane policy that already shipped under the full
+// standard suite. Both base and head must carry these exact blobs (the
+// WebKit installer is unchanged from the third review); any policy drift
+// falls back to full regression.
+const fourthReview = new Map([
+  ['scripts/qa-direct-release.mjs','5f31bf6886eccef17bb86ecdd36709d3454cff98'],
+  ['scripts/qa-release-plan.mjs','63e00b3081b00e1a67ab1a285cddd38960eff4e8'],
+  ['scripts/qa-timings.mjs','d93899328779915216c980d36e9e32e0994bdc04'],
+  ['scripts/qa-install-webkit.mjs','37d431af02da84f86310074462c9db6a8fa05f56']
+]);
 // Keep the Edge-dependent takeout route and routes depending on obsolete
 // chat-detail / studio DOM probes on the full path until independently fixed.
 const entries=new Set([
@@ -64,11 +74,12 @@ export function trustedScope(base, head, git) {
       if(git('ls-tree',head,'--','scripts/qa-release-plan.mjs')!=='100644 blob '+fileTicketPlan+'\tscripts/qa-release-plan.mjs\n')return false;
       return trustedFileTicketPolicy(base,head,git);
     }
+    const fourth=runnerRow==='100644 blob '+fourthReview.get(runner)+'\t'+runner+'\n';
     const third=runnerRow==='100644 blob '+thirdReview.get(runner)+'\t'+runner+'\n';
     if(third && git('ls-tree',head,'--','scripts/qa-release-plan.mjs')==='100644 blob '+reviewedSurfacePlan+'\tscripts/qa-release-plan.mjs\n')return trustedGuideSurface(base,head,git);
-    const next=third||runnerRow==='100644 blob '+secondReview.get(runner)+'\t'+runner+'\n';
-    if(third)git('merge-base','--is-ancestor',reviewedPilotBase,base);
-    for (const [path,id] of third?thirdReview:next?secondReview:reviewed) {
+    const next=fourth||third||runnerRow==='100644 blob '+secondReview.get(runner)+'\t'+runner+'\n';
+    if(third||fourth)git('merge-base','--is-ancestor',reviewedPilotBase,base);
+    for (const [path,id] of fourth?fourthReview:third?thirdReview:next?secondReview:reviewed) {
       for (const rev of [head,base]) {
         if (git('ls-tree',rev,'--',path)!=='100644 blob '+id+'\t'+path+'\n') return false;
       }
@@ -82,7 +93,7 @@ export function trustedScope(base, head, git) {
         if(path==='chat/v21/r21.html' && (files.length!==2||!exactComposerGap(base,head,git)))return false;
         if(path==='wallet/takeout.html'){
           // One reviewed page alone; mixed changes never borrow this pilot.
-          if(!third||files.length!==2||!exactTakeoutEdit(base,head,git))return false;
+          if(!(third||fourth)||files.length!==2||!exactTakeoutEdit(base,head,git))return false;
         }else if(!entries.has(path))return false;
         for(const rev of [base,head]){
           const row=git('ls-tree',rev,'--',path);
@@ -122,6 +133,10 @@ export function timingReader(known,emit) {
       }
       const install=line.match(/^QA_WEBKIT_INSTALL_ATTEMPT:([12]):(success|nonzero-exit|timeout|spawn-error)$/);
       if(install){emit('QA_WEBKIT_INSTALL_ATTEMPT:'+install.slice(1).join(':'));count++;}
+      // Only the fixed lane/budget pairs escape; lane reasons may carry
+      // candidate paths and stay sealed.
+      const lane=line.match(/^QA_TEST_LANE:(express budgetMin=1-3|normal budgetMin=3-5|core budgetMin=8-15)$/);
+      if(lane){emit('QA_TEST_LANE:'+lane[1]);count++;}
     }
   };
 }
