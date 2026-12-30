@@ -22,12 +22,14 @@ jobs:
           node --input-type=module <<'JS'
           const {SOURCE_REPOSITORY:src,SOURCE_READ_TOKEN:token,GH_TOKEN:ctl,GITHUB_REPOSITORY:repo}=process.env;
           if(!/^[\w.-]+\/[\w.-]+$/.test(src||'')||src.split('/')[0].toLowerCase()!==repo.split('/')[0].toLowerCase()||src===repo)throw Error('Invalid source configuration');
-          const probes=[['source-contents',src,token,'/git/ref/heads/integration/qa-batch-ce2d8934cea8'],['source-actions',src,token,'/actions/artifacts?per_page=1'],['controller-actions',repo,ctl,'/actions/runs?per_page=1']];
+          const probes=[['source-contents',src,token,'/git/ref/heads/integration/qa-batch-ce2d8934cea8'],['source-actions',src,token,'/actions/artifacts?per_page=1'],['canonical-source-contents','Bella0960/q7v2k9n4x6r8',token,'/git/ref/heads/integration/qa-batch-ce2d8934cea8'],['canonical-source-actions','Bella0960/q7v2k9n4x6r8',token,'/actions/artifacts?per_page=1'],['controller-actions',repo,ctl,'/actions/runs?per_page=1']];
           for(const [kind,slug,t,path] of probes){
-            const res=await fetch('https://api.github.com/repos/'+slug+path,{headers:{accept:'application/vnd.github+json',...(t?{authorization:'Bearer '+t}:{})},redirect:'error',signal:AbortSignal.timeout(15000)});
+            const res=await fetch('https://api.github.com/repos/'+slug+path,{headers:{accept:'application/vnd.github+json',...(t?{authorization:'Bearer '+t}:{})},redirect:'manual',signal:AbortSignal.timeout(15000)});
             const j=await res.json().catch(()=>({}));
+            const location=res.headers.get('location');
+            let redirect='none';if(location){try{const u=new URL(location,'https://api.github.com');redirect=u.hostname==='api.github.com'?(u.pathname.startsWith('/repositories/')?'github-repository-id':u.pathname.startsWith('/repos/')?'github-repo-path':'github-other'):'other-host';}catch{redirect='invalid';}}
             const msg=String(j?.message||'');
             const why=res.ok?'ok':res.status===404?'missing':/rate limit|secondary rate/i.test(msg)?'rate-limit':/resource not accessible|permission/i.test(msg)?'permission':/bad credentials|requires authentication/i.test(msg)?'credential':/saml|single sign-on/i.test(msg)?'sso':'other';
-            console.log('RECEIPT_AUTH '+kind+' status='+res.status+' reason='+why+' remaining='+(res.headers.get('x-ratelimit-remaining')||'unknown'));
+            console.log('RECEIPT_AUTH '+kind+' status='+res.status+' reason='+why+' redirect='+redirect+' remaining='+(res.headers.get('x-ratelimit-remaining')||'unknown'));
           }
           JS
