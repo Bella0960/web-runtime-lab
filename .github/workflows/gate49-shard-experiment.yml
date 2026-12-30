@@ -1,0 +1,95 @@
+name: Gate 49 split experiment (no release)
+on:
+  push:
+    branches: [qa/gate49-shards-1230]
+    paths: ['.github/workflows/gate49-shard-experiment.yml','experiments/gate49/**']
+permissions:
+  contents: read
+concurrency:
+  group: gate49-shards-experiment
+  cancel-in-progress: false
+jobs:
+  shard:
+    name: Gate 49 partition ${{ matrix.partition }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        partition: [0, 1]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Pin exact successful source and inventory
+        env:
+          SOURCE_REPOSITORY: ${{ secrets.CANDIDATE_REPOSITORY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$SOURCE_REPOSITORY"
+          git clone --quiet --depth=1 --single-branch --branch integration/gate49-test-sync-715b-1230 "https://github.com/$SOURCE_REPOSITORY.git" candidate
+          node experiments/gate49/experiment.mjs source candidate
+      - name: Select exact reviewed browser cache
+        id: pin
+        run: node scripts/qa-browser-cache.mjs select candidate/package-lock.json
+      - name: Restore approved browser cache
+        if: steps.pin.outputs.enabled == 'true'
+        id: browser
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: qa-browser-bin-v1-ubuntu24-x64-playwright-1.64.1
+      - name: Prepare pinned browser binaries if missing
+        if: steps.pin.outputs.enabled == 'true' && steps.browser.outputs.cache-hit != 'true'
+        run: node scripts/qa-browser-cache.mjs install
+      - name: Prepare isolated build and both engines
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          log=$(mktemp)
+          trap 'rm -f "$log"' EXIT
+          stage() {
+            label="$1"; shift
+            start=$SECONDS
+            if ! "$@" >>"$log" 2>&1; then echo "PREP_FAILED $label"; exit 1; fi
+            echo "PREP_OK $label seconds=$((SECONDS-start))"
+          }
+          stage deps npm ci --no-audit --no-fund
+          stage build npm run build
+          stage chromium npx playwright install --with-deps chromium
+          stage webkit node scripts/qa-install-webkit.mjs
+      - name: Run complete partition with original test ledger
+        run: node experiments/gate49/experiment.mjs shard ${{ matrix.partition }} candidate "${{ runner.temp }}/proof-${{ matrix.partition }}.json"
+      - name: Upload sanitized numeric proof only
+        uses: actions/upload-artifact@v4
+        with:
+          name: gate49-proof-${{ github.run_attempt }}-${{ matrix.partition }}
+          path: ${{ runner.temp }}/proof-${{ matrix.partition }}.json
+          if-no-files-found: error
+          retention-days: 2
+  reconcile:
+    needs: shard
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require both jobs passed
+        run: test '${{ needs.shard.result }}' = success
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: gate49-proof-${{ github.run_attempt }}-*
+          path: proofs
+          merge-multiple: true
+      - name: Verify exact partition union and consistent build fingerprint
+        run: node experiments/gate49/experiment.mjs join proofs/proof-0.json proofs/proof-1.json
