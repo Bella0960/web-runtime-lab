@@ -24,6 +24,15 @@ function failedBeforeHandoff(run,jobs){
       (m[0].steps===null||Array.isArray(m[0].steps)&&m[0].steps.length===0);
   });
 }
+// Daily deferral is not a passed regression. A complete, successful baseline
+// job with the regression job never started is neutral, not positive evidence.
+// Incomplete graphs and actual failed/pending daily runs still fail closed.
+function exactDailyDeferral(run,jobs){
+  if(run.event!=='schedule'||run.status!=='completed'||run.conclusion!=='success'||run.path!=='.github/workflows/qa-live-regression.yml'||jobs.length!==2)return false;
+  const baseline=jobs.find(j=>j.name==='baseline'), regression=jobs.find(j=>j.name==='Full QA regression ${{ needs.baseline.outputs.sha }}');
+  const expected=['Set up job','Run actions/checkout@v4','Run actions/setup-node@v4','Read canonical live source and avoid overlapping a release','Post Run actions/setup-node@v4','Post Run actions/checkout@v4','Complete job'];
+  return baseline?.status==='completed'&&baseline.conclusion==='success'&&baseline.steps?.length===expected.length&&baseline.steps.every((x,i)=>x.status==='completed'&&x.conclusion==='success'&&x.name===expected[i])&&regression?.status==='completed'&&regression.conclusion==='skipped'&&(regression.steps===null||Array.isArray(regression.steps)&&regression.steps.length===0);
+}
 export function clearHistory(daily,requests,current,loadJobs,recovered=()=>false){
   const valid = data=>Number.isInteger(data?.total_count) && data.total_count>=0 &&
     Array.isArray(data.workflow_runs) && data.workflow_runs.length===Math.min(data.total_count,10);
@@ -35,17 +44,15 @@ export function clearHistory(daily,requests,current,loadJobs,recovered=()=>false
     return page.jobs;
   }
   if(daily.total_count){
-    let observed=false;
     for(const run of daily.workflow_runs){
       if(run.status!=='completed'||run.conclusion!=='success')return false;
-      const results=jobsOf(run).filter(job=>job.name.startsWith('Full QA regression '));
+      const jobs=jobsOf(run);
+      const results=jobs.filter(job=>job.name.startsWith('Full QA regression '));
       if(results.length!==1)return false;
-      if(results[0].conclusion==='skipped')continue;
+      if(results[0].conclusion==='skipped'){if(!exactDailyDeferral(run,jobs))return false;continue;}
       if(results[0].conclusion!=='success')return false;
-      observed=true;
       break;
     }
-    if(!observed)return false;
   }
   for(const run of requests.workflow_runs){
     if(run.id===current || run.event==='pull_request')continue;
