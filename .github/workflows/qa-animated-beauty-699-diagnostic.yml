@@ -1,0 +1,44 @@
+name: Exact 699 animated beauty failure diagnosis
+on:
+  push:
+    branches: [qa/animated-beauty-699-diagnostic]
+permissions:
+  contents: read
+jobs:
+  isolated:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Exact existing candidate, no deploy
+        env:
+          SOURCE_REPOSITORY: ${{ secrets.CANDIDATE_REPOSITORY }}
+        run: |
+          set -euo pipefail
+          git clone --no-checkout --no-tags "https://github.com/$SOURCE_REPOSITORY.git" candidate >/dev/null 2>&1
+          cd candidate
+          git checkout --detach 8ab66638f15cc3f57a1a80f8bc37b0f5b33c8f91 >/dev/null 2>&1
+          test "$(git rev-parse HEAD)" = 8ab66638f15cc3f57a1a80f8bc37b0f5b33c8f91
+          npm ci --no-audit --no-fund > "$RUNNER_TEMP/npm.log" 2>&1
+          npm run build > "$RUNNER_TEMP/build.log" 2>&1
+          node scripts/qa-install-webkit.mjs > "$RUNNER_TEMP/webkit.log" 2>&1
+          npx --no-install playwright install chromium > "$RUNNER_TEMP/chromium.log" 2>&1
+      - name: Run unchanged exact fixture in both pinned browsers
+        working-directory: candidate
+        run: |
+          set -euo pipefail
+          unset CHROMIUM_PATH BASE_URL
+          fail=0
+          for engine in chromium webkit; do
+            log="$RUNNER_TEMP/beauty-$engine.log"
+            t=$SECONDS
+            rc=0
+            ENGINE="$engine" timeout 165s node tests/animated-beauty.browser.mjs > "$log" 2>&1 || rc=$?
+            echo "BEAUTY_PROOF $engine rc=$rc seconds=$((SECONDS-t))"
+            grep -E '^uploaded real (myAvatarFrame|partnerAvatarFrame|myBubbleMotion|partnerBubbleMotion) (gif|webp|png)$|^backup original animation and alpha bytes restored$|^full scroll loaded [0-9]+ real rows$|^PASS real transparent animated frames' "$log" || true
+            grep -E '^(AssertionError|TimeoutError|TypeError|ReferenceError|Error):|[[:space:]]+at .*tests/animated-beauty.browser.mjs:[0-9]+:[0-9]+' "$log" | sed -E 's#file://[^[:space:]]*/tests/#tests/#g' | cut -c1-240 | tail -8 || true
+            if [ "$rc" != 0 ]; then fail=1; fi
+          done
+          exit "$fail"
