@@ -1,0 +1,29 @@
+name: Gate 49 marker contract only
+on:
+  push:
+    branches: ['qa/core-proof-marker-contract-1231']
+    paths: ['.github/workflows/gate49-marker-contract.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  marker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Write harmless synthetic proof
+        run: printf '%s\n' '{"fixture":"marker-contract-only","version":1}' > "$RUNNER_TEMP/proof.json"
+      - name: Upload sanitized formal proof only
+        id: external-proof
+        uses: actions/upload-artifact@v4
+        with:
+          name: gate49-marker-contract-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/proof.json
+          if-no-files-found: error
+          retention-days: 1
+      - name: Gate 49 proof uploaded ${{ steps.external-proof.outputs.artifact-id }} ${{ steps.external-proof.outputs.artifact-digest }}
+        env:
+          PROOF_ID: ${{ steps.external-proof.outputs.artifact-id }}
+          PROOF_DIGEST: ${{ steps.external-proof.outputs.artifact-digest }}
+        run: |
+          [[ "$PROOF_ID" =~ ^[0-9]+$ && "$PROOF_DIGEST" =~ ^[a-f0-9]{64}$ ]]
