@@ -1,0 +1,35 @@
+name: Node22 exact file verdict contract
+on:
+  push:
+    branches: [qa/node22-file-verdict-contract]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Probe Node runner structured file and aggregate summaries
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/probe"
+          cd "$RUNNER_TEMP/probe"
+          cat > a.test.mjs <<'JS'
+          import test from 'node:test';import assert from 'node:assert/strict';test('pass',()=>assert.ok(true));test('nested',async t=>{await t.test('child',()=>assert.ok(true));});
+          JS
+          cat > b.test.mjs <<'JS'
+          import test from 'node:test';import assert from 'node:assert/strict';test('failed fixture',()=>assert.equal(1,2));test('also passes',()=>assert.ok(true));
+          JS
+          cat > c.test.mjs <<'JS'
+          import test from 'node:test';test('skipped fixture',{skip:true},()=>{});test('passes',()=>{});
+          JS
+          cat > reporter.mjs <<'JS'
+          import {basename} from 'node:path';
+          export default async function* observe(events){for await(const e of events){const d=e.data||{};if(e.type==='test:summary')yield JSON.stringify({type:e.type,file:d.file?basename(d.file):null,success:d.success,counts:d.counts})+'\n';if(e.type==='test:complete'&&d.file&&d.line===1)yield JSON.stringify({type:e.type,file:basename(d.file),name:basename(d.name||''),line:d.line,passed:d.details?.passed})+'\n';}}
+          JS
+          rc=0
+          node --test --test-concurrency=3 --test-reporter=./reporter.mjs || rc=$?
+          test "$rc" = 1
