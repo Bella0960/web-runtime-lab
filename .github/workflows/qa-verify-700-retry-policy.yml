@@ -1,0 +1,27 @@
+name: Real exact ordinary retry decision
+on:
+  push:
+    branches: [qa/verify-700-retry-policy]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  decision:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify immutable history, no candidate execution or deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_CANDIDATE: '66d3f23d3cda65289645a5422f7b593e503d73a3'
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/qa-live-regression.yml/runs?branch=main&per_page=10" > "$RUNNER_TEMP/qa-history.json"
+          node scripts/qa-regression-history.mjs "$RUNNER_TEMP/qa-history.json"
+          echo 'REAL_700_ORDINARY_HISTORY_OK'
