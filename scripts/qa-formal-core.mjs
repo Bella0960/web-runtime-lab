@@ -10,6 +10,9 @@ import {spawn,spawnSync,execFileSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 import {makePlan,checkPlan,checkedInventory,validateReceipt,fileId,workflowPath,trustedHistory} from './qa-gate49-proof.mjs';
 import {createGate49Bridge} from './qa-gate49-bridge.mjs';
+import {runProofShard} from './qa-gate49-product-local.mjs';
+import {trackedFiles,actualFiles,regular,assertFinalInventory,normalizedBuild} from './qa-gate49-fs.mjs';
+export {assertFinalInventory,normalizedBuild} from './qa-gate49-fs.mjs';
 import {assertApprovedQaTarget} from './qa-target-guard.mjs';
 
 const root=dirname(dirname(new URL(import.meta.url).pathname));
@@ -55,22 +58,6 @@ export function credentialedAdapterEnv(env,approvedTarget){
   CLOUDFLARE_ACCOUNT_ID:env.CLOUDFLARE_ACCOUNT_ID,
   ...(typeof env.QA_RECEIPT_URL==='string'?{QA_RECEIPT_URL:env.QA_RECEIPT_URL}:{})};
 }
-function trackedFiles(cwd){return git(cwd,'ls-files','-z').split('\0').filter(Boolean);}
-function actualFiles(cwd,{all=false}={}){
- const files=[];
- function walk(d){for(const e of readdirSync(d,{withFileTypes:true})){
-  if(!all&&(e.name==='.git'||e.name==='node_modules'))continue;
-  const p=join(d,e.name),f=relative(cwd,p);
-  if(e.isDirectory())walk(p);else if(e.isFile()||e.isSymbolicLink())files.push(f);else throw Error('unsupported filesystem entry');
- }}
- walk(cwd);return files;
-}
-export function assertFinalInventory(cwd,plan){
- // Check generated/ignored files as well as the tracked test list after all
- // gates, before issuing the one-time publish record.
- const actual=checkedInventory(trackedFiles(cwd),actualFiles(cwd),plan.inventory);
- assert.deepEqual(actual,plan.inventory,'final inventory differs from approved plan');
-}
 export function validationGuard({maxMs,now=()=>performance.now(),signals=process}){
  assert.ok(Number.isFinite(maxMs)&&maxMs>0);
  const controller=new AbortController(),deadline=now()+maxMs;
@@ -85,12 +72,6 @@ export function validationGuard({maxMs,now=()=>performance.now(),signals=process
   for(const name of ['SIGINT','SIGTERM'])signals.removeListener(name,stop);
   stop();
  }};
-}
-function regular(cwd,f){
- assert.ok(!f.startsWith('/')&&!f.split('/').some(x=>!x||x==='.'||x==='..'));
- const p=join(cwd,f);assert.ok(lstatSync(p).isFile()&&!lstatSync(p).isSymbolicLink());
- assert.equal(realpathSync(p),p,'symlink or escape');
- return readFileSync(p);
 }
 function stateOf(cwd,pilot){
  assert.equal(git(cwd,'rev-parse','HEAD'),pilot.candidate);
@@ -174,53 +155,13 @@ async function callAdapter(cwd,op,input,result,env,signal){
   closeSync(fd);rmSync(log,{force:true});
  }
 }
-export function normalizedBuild(cwd,candidate,{afterStamp=false}={}){
- const localDist=join(cwd,'dist');assert.ok(lstatSync(localDist).isDirectory()&&!lstatSync(localDist).isSymbolicLink());
- const dist=realpathSync(localDist),meta=JSON.parse(regular(dist,'build-receipt.json').toString('utf8'));
- assert.equal(meta.git,candidate);assert.match(meta.release,/^[0-9a-f]{24}$/);assert.ok(Number.isFinite(Date.parse(meta.built)));
- const all=[];
- for(const f of actualFiles(dist,{all:true})){
-  // This receipt is stamped only after the main gate loop. It must be
-  // included in the final raw deploymentFingerprint, not cross-shard digest.
-  if(f==='qa-build-receipt.json'){
-   assert.ok(afterStamp,'unexpected pre-validation QA stamp');
-   assert.deepEqual(JSON.parse(regular(dist,f).toString('utf8')),{sourceCommit:candidate});
-   continue;
-  }
-  let b=regular(dist,f);
-  if(f==='build-receipt.json'){const j=JSON.parse(b);assert.equal(j.built,meta.built);j.built='TIMESTAMP';b=Buffer.from(JSON.stringify(j));}
-  else if(f==='encounter-build-receipt.json'){const j=JSON.parse(b);assert.equal(j.gitHead,candidate);assert.ok(Number.isSafeInteger(j.createdAt));j.createdAt=0;b=Buffer.from(JSON.stringify(j));}
-  else if(f.endsWith('.html')){const exact='built:"'+meta.built+'"',v=b.toString('utf8');if(v.includes(exact))b=Buffer.from(v.replace(exact,'built:"TIMESTAMP"'));}
-  all.push([f,hash(b)]);
- }
- return {release:meta.release,normalized:hash(canonical(all.sort((a,b)=>a[0].localeCompare(b[0])))),files:all.length};
-}
 async function externalShard(cwd,pilot,out){
  assert.ok(!process.env.CLOUDFLARE_API_TOKEN&&!process.env.GH_TOKEN&&!process.env.GITHUB_TOKEN);
- const plan=planFor(cwd,pilot),build=normalizedBuild(cwd,pilot.candidate);
- const validator=await import(pathToFileURL(join(cwd,'scripts/qa-full-regression.mjs')).href);
- const work=mkdtempSync(join(process.env.RUNNER_TEMP,'formal-external-'));let n=0;const started=performance.now();
- try{
-  const invoke=files=>{
-   const ledgerPath=join(work,'ledger-'+(++n)+'.json'),log=join(work,'private-'+n+'.log'),fd=openSync(log,'wx',0o600);
-   let result;try{result=spawnSync(process.execPath,['--test','--test-concurrency='+(files.length===1?1:3),'--test-reporter=./scripts/qa-timings.mjs',...files],{cwd,env:{...Object.fromEntries(Object.entries(safeValidationEnv(process.env)).filter(([k])=>!k.startsWith('QA_'))),QA_FILE_VERDICTS:ledgerPath},stdio:['ignore',fd,fd],shell:false,timeout:30*60_000});}finally{closeSync(fd);}
-   const status=result.error||result.signal?null:result.status;
-   const ledger=validator.validateLedger(readJson(ledgerPath),status,files.length===1?files[0]:undefined);
-   assert.ok(ledger);assert.deepEqual([...ledger.all.keys()].sort(),[...files].sort());return {status,ledger};
-  };
-  const first=invoke(plan.parts[1].files),retry=validator.permittedRetries(first.ledger);
-  assert.ok(retry&&retry.length===first.ledger.failed.length);
-  const rows=[];
-  for(const [file,row] of first.ledger.all){
-   let final=row;
-   if(retry.includes(file)){const again=invoke([file]);assert.equal(again.status,0);final=again.ledger.all.get(file);assert.equal(final.counts.tests,row.counts.tests);}
-   rows.push({id:fileId(file),first:row.counts,final:final.counts,retry:retry.includes(file)});
-  }
-  stateOf(cwd,pilot);assert.deepEqual(plan,planFor(cwd,pilot));assert.deepEqual(build,normalizedBuild(cwd,pilot.candidate));
-  const receipt={protocol:'formal-core-shard-v1',bindings:plan.bindings,planDigest:plan.digest,part:1,build,elapsedMs:Math.max(1,Math.round(performance.now()-started)),rows:rows.sort((a,b)=>a.id.localeCompare(b.id))};
-  validateReceipt(plan,receipt,1);writeFileSync(out,canonical(receipt),{flag:'wx',mode:0o600});
-  console.log('Formal external shard passed; sanitized proof only.');
- }finally{rmSync(work,{recursive:true,force:true});}
+ const plan=planFor(cwd,pilot);
+ const receipt=await runProofShard(cwd,plan,1,process.env);
+ stateOf(cwd,pilot);assert.deepEqual(plan,planFor(cwd,pilot));
+ writeFileSync(out,canonical(receipt),{flag:'wx',mode:0o600});
+ console.log('Formal external shard passed; sanitized proof only.');
 }
 async function main(){
  strictCI();
