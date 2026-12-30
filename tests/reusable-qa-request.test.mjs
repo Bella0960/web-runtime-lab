@@ -457,12 +457,27 @@ test('one pending ancestor regression is transparent, never positive evidence',a
     graph(PEND,{status:'in_progress',conclusion:null,steps:[]},{preflight:{conclusion:'failure'}}),
   ];
   for(const map of broken)assert.equal(check([pending,success],{...jobs,2:map}),false);
+  // A pending regression step that already concluded red is a known
+  // failure, never transparent, even while the job is still in progress.
+  for(const conclusion of ['failure','cancelled','timed_out','neutral','action_required'])
+    assert.equal(check([pending,success],{...jobs,2:graph(PEND,{status:'in_progress',conclusion:null,
+      steps:[{name:'x',status:'completed',conclusion}]})}),false,conclusion);
+  for(const step of [{name:'x',status:'completed',conclusion:null},
+      {name:'x',status:'in_progress',conclusion:'failure'},null])
+    assert.equal(check([pending,success],{...jobs,2:graph(PEND,{status:'in_progress',conclusion:null,
+      steps:[step]})}),false,JSON.stringify(step));
+  // Completed green steps plus one genuinely running step stay transparent.
+  assert.equal(check([pending,success],{...jobs,2:graph(PEND,{status:'in_progress',conclusion:null,
+    steps:[{name:'a',status:'completed',conclusion:'success'},
+      {name:'b',status:'completed',conclusion:'skipped'},
+      {name:'c',status:'queued',conclusion:null}]})}),true);
   const dailyFailed=page(run(8,{event:'schedule',conclusion:'failure',
     path:'.github/workflows/qa-live-regression.yml'}));
   assert.equal(check([pending,success],jobs,options,dailyFailed),false);
   // A pending regression replaced by the single slot: transparent only when
   // it never started and the newer pending descendant covers it.
-  const cancelled=run(4,{conclusion:'cancelled'});
+  const cancelled=run(4,{conclusion:'cancelled',
+    created_at:new Date(NOW-20*60*1000).toISOString()});
   const goneJobs=graph(GONE,{status:'completed',conclusion:'cancelled',steps:[]});
   assert.equal(check([pending,cancelled,success],{...jobs,4:goneJobs}),true);
   assert.equal(check([cancelled,success],{...jobs,4:goneJobs}),false);
@@ -471,4 +486,25 @@ test('one pending ancestor regression is transparent, never positive evidence',a
   assert.equal(check([pending,cancelled,success],{...jobs,4:goneJobs},
     {...options,isAncestor:(a,d)=>a===PEND&&d===CAND}),false);
   assert.equal(check([pending,run(4,{conclusion:'failure'}),success],{...jobs,4:goneJobs}),false);
+  // At most one superseded cancelled regression is transparent; a second
+  // qualifying one still forces full checks.
+  const GONE2='f'.repeat(40);
+  const gone2Jobs=graph(GONE2,{status:'completed',conclusion:'cancelled',steps:[]});
+  const cancelled2=run(5,{conclusion:'cancelled',
+    created_at:new Date(NOW-30*60*1000).toISOString()});
+  assert.equal(check([pending,cancelled,cancelled2,success],
+    {...jobs,4:goneJobs,5:gone2Jobs},
+    {...options,isAncestor:(a,d)=>pairs.has(a+'>'+d)||
+      (a===GONE2&&(d===PEND||d===CAND))}),false);
+  // Age and order: the superseded run must be strictly older than the
+  // pending run covering it and inside the same 45-minute window.
+  for(const created of [NOW-10*60*1000,NOW-5*60*1000,NOW+1,
+      NOW-MAX_PENDING_REGRESSION_AGE_MS-1])
+    assert.equal(check([pending,
+      {...cancelled,created_at:new Date(created).toISOString()},success],
+      {...jobs,4:goneJobs}),false,new Date(created).toISOString());
+  assert.equal(check([pending,{...cancelled,
+    created_at:new Date(NOW-MAX_PENDING_REGRESSION_AGE_MS).toISOString()},success],
+    {...jobs,4:goneJobs}),true); // exactly at the freshness bound
+  assert.equal(check([cancelled,pending,success],{...jobs,4:goneJobs}),false);
 });

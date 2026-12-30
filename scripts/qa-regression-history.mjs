@@ -43,7 +43,11 @@ function exactDailyDeferral(run,jobs){
 // on the next release. A regression job replaced while pending by the
 // single-slot concurrency group is likewise transparent only when it never
 // started a step and a newer qualifying pending regression of a verified
-// descendant covers it; any other cancelled run fails closed.
+// descendant covers it; any other cancelled run fails closed. At most one
+// such superseded run may be transparent, it must be strictly older than
+// the pending run covering it and inside the same 45-minute window, and a
+// pending regression whose steps already concluded failure, cancelled or
+// timed_out is a known red regression, never transparent.
 export const MAX_PENDING_REGRESSION_AGE_MS=45*60*1000;
 const SHA40=/^[0-9a-f]{40}$/;
 const PUBLISH_STEP='Automatically select scope, validate and publish QA once';
@@ -72,7 +76,7 @@ function ancestorOf(options,ancestor,descendant){
      typeof options?.isAncestor!=='function')return false;
   try{return options.isAncestor(ancestor,descendant)===true;}catch{return false;}
 }
-function pendingRegressionSha(run,jobs,options){
+function pendingRegression(run,jobs,options){
   if(!INCOMPLETE.has(run.status)||run.conclusion!==null||run.run_attempt!==1||
      run.path!=='.github/workflows/reusable-qa-request.yml')return null;
   if(!SHA40.test(options?.candidateSha??'')||!Number.isFinite(options?.nowMs))return null;
@@ -82,16 +86,30 @@ function pendingRegressionSha(run,jobs,options){
   const exact=exactPublishedCandidate(jobs);
   if(!exact||!INCOMPLETE.has(exact.regression.status)||exact.regression.conclusion!==null||
      !Array.isArray(exact.regression.steps))return null;
-  return ancestorOf(options,exact.sha,options.candidateSha)?exact.sha:null;
+  // A step that already failed, was cancelled or timed out is a known red
+  // regression, not a pending one, even while the job itself is still
+  // finishing. Only completed success/skipped steps and genuinely
+  // unfinished steps (no conclusion yet) may be transparent.
+  if(exact.regression.steps.some(step=>
+    !(step?.status==='completed'&&['success','skipped'].includes(step.conclusion))&&
+    !(INCOMPLETE.has(step?.status)&&step.conclusion===null)))return null;
+  return ancestorOf(options,exact.sha,options.candidateSha)?{sha:exact.sha,createdMs:created}:null;
 }
-function supersededRegressionSha(run,jobs,options,pendingSha){
-  if(!pendingSha||run.status!=='completed'||run.conclusion!=='cancelled'||run.run_attempt!==1||
+function supersededRegressionSha(run,jobs,options,pending){
+  if(!pending||run.status!=='completed'||run.conclusion!=='cancelled'||run.run_attempt!==1||
      run.path!=='.github/workflows/reusable-qa-request.yml')return null;
+  if(!Number.isFinite(options?.nowMs))return null;
+  const created=Date.parse(run.created_at);
+  // Replaced means strictly older than the pending run that covers it and
+  // inside the same freshness window; an ancient, future or out-of-order
+  // cancelled run is not evidence of single-slot replacement.
+  if(!Number.isFinite(created)||created>=pending.createdMs||
+     options.nowMs-created>MAX_PENDING_REGRESSION_AGE_MS)return null;
   const exact=exactPublishedCandidate(jobs);
   if(!exact||exact.regression.status!=='completed'||exact.regression.conclusion!=='cancelled'||
      !(exact.regression.steps===null||
        (Array.isArray(exact.regression.steps)&&exact.regression.steps.length===0)))return null;
-  return ancestorOf(options,exact.sha,pendingSha)&&
+  return ancestorOf(options,exact.sha,pending.sha)&&
     ancestorOf(options,exact.sha,options.candidateSha)?exact.sha:null;
 }
 export function clearHistory(daily,requests,current,loadJobs,recovered=()=>false,resolvedAttempt=()=>false,pendingOptions=null){
@@ -115,18 +133,20 @@ export function clearHistory(daily,requests,current,loadJobs,recovered=()=>false
       break;
     }
   }
-  let pendingSha=null;
+  let pending=null,superseded=false;
   for(const run of requests.workflow_runs){
     if(run.id===current || run.event==='pull_request')continue;
     if(!['push','schedule','workflow_dispatch'].includes(run.event))return false;
     if(run.status!=='completed'){
-      if(pendingSha)return false;
-      pendingSha=pendingRegressionSha(run,jobsOf(run),pendingOptions);
-      if(!pendingSha)return false;
+      if(pending)return false;
+      pending=pendingRegression(run,jobsOf(run),pendingOptions);
+      if(!pending)return false;
       continue;
     }
     const jobs=jobsOf(run);
-    if(supersededRegressionSha(run,jobs,pendingOptions,pendingSha))continue;
+    // At most one superseded cancelled regression may be transparent; a
+    // second one means regressions piled up and must force full checks.
+    if(!superseded&&supersededRegressionSha(run,jobs,pendingOptions,pending)){superseded=true;continue;}
     if(run.conclusion!=='success'){
       if(failedBeforeHandoff(run,jobs))continue;
       if(run.id===PRIOR.run&&exactFailed700(run,jobs)&&resolvedAttempt()===true)continue;
