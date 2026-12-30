@@ -1,0 +1,63 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync,mkdtempSync,mkdirSync,writeFileSync,rmSync,symlinkSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {execFileSync} from 'node:child_process';
+import {selectPilot,safeValidationEnv,deploymentFingerprint,normalizedBuild,completeGates,makeValidationRecord,requireValidationRecord} from '../scripts/qa-formal-core.mjs';
+import {makePlan,workflowPath} from '../scripts/qa-gate49-proof.mjs';
+const candidate='a'.repeat(40),baseline='b'.repeat(40),policy={version:1,enabled:true,candidate,baseline,adapterSha256:'c'.repeat(64)};
+import {history,files} from './qa-gate49-fixture.mjs';
+const plan=makePlan({bindings:{candidate,baseline,controller:'c'.repeat(40),lock:'d'.repeat(64),runId:11,attempt:1,workflowId:22,workflow:workflowPath,repository:'owner/repo',node:'v22.23.5',platform:'linux',arch:'x64'},tracked:files,discovered:files,history});
+const gates=Array.from({length:51},(_,i)=>({number:i+1,total:51,status:'pass'}));
+const snapshot={source:baseline,qaVersionId:'qa',coreVersionId:'core',lane:'core'},joined={protocol:'formal-core-joined-v1',planDigest:plan.digest,files:552};
+const fingerprint={tracked:'c'.repeat(64),dist:'d'.repeat(64),files:10};
+test('formal pilot stays off by default; enables only exact reviewed core release',()=>{
+ assert.equal(selectPilot({version:1,enabled:false},{operation:'release',candidate}),null);
+ assert.equal(selectPilot(policy,{operation:'verify',candidate}),null);
+ assert.equal(selectPilot(policy,{operation:'release',candidate:'e'.repeat(40)}),null);
+ assert.equal(selectPilot(policy,{operation:'release',candidate,baseline:'e'.repeat(40)}),null);
+ assert.equal(selectPilot(policy,{operation:'release',candidate,baseline}).candidate,candidate);
+ assert.throws(()=>selectPilot({...policy,adapterSha256:'invalid'},{operation:'release',candidate}));
+});
+test('candidate test environment never receives credentials or workflow write channels',()=>{
+ const env=safeValidationEnv({PATH:'/bin',CLOUDFLARE_API_TOKEN:'x',GH_TOKEN:'y',GITHUB_TOKEN:'z',SOURCE_READ_TOKEN:'x',GITHUB_OUTPUT:'/tmp/file',GITHUB_ENV:'/tmp/env',NODE_OPTIONS:'unsafe',QA_TRUSTED_SCOPE:'1',QA_REQUIRE_FULL:'0',QA_RECEIPT_URL:'hidden'});
+ assert.deepEqual(env,{PATH:'/bin',QA_ADAPTIVE_RELEASE:'1',QA_REQUIRE_FULL:'1',QA_TRUSTED_SCOPE:'0'});
+});
+test('all 51 gates must finish in order',()=>{completeGates(gates);assert.throws(()=>completeGates(gates.slice(0,49)));const bad=structuredClone(gates);bad[48].status='skip';assert.throws(()=>completeGates(bad));const out=structuredClone(gates);out[49].number=49;assert.throws(()=>completeGates(out));});
+test('final release record binds exact plan, snapshot, all gates, raw dist & tracked source',()=>{
+ const record=makeValidationRecord({plan,snapshot,gates,joined,fingerprint});
+ assert.deepEqual(requireValidationRecord({record,plan,snapshot,fingerprint}),record);
+ assert.throws(()=>requireValidationRecord({record,plan,snapshot:{...snapshot,qaVersionId:'changed'},fingerprint}));
+ assert.throws(()=>requireValidationRecord({record,plan,snapshot,fingerprint:{...fingerprint,dist:'e'.repeat(64)}}));
+ assert.throws(()=>makeValidationRecord({plan,snapshot,gates:gates.slice(0,50),joined,fingerprint}));
+ assert.throws(()=>makeValidationRecord({plan,snapshot,gates,joined:{...joined,files:551},fingerprint}));
+});
+test('normalized cross-shard receipt differs from exact raw handoff and rejects unexpected stamp and symlink',t=>{
+ const d=mkdtempSync(join(tmpdir(),'formal-core-fixture-'));t.after(()=>rmSync(d,{recursive:true,force:true}));
+ const git=(...args)=>execFileSync('git',args,{cwd:d,stdio:'ignore'});
+ git('init');writeFileSync(join(d,'worker.js'),'one');git('add','worker.js');mkdirSync(join(d,'dist'));
+ const stamp='2026-12-30T12:00:00.000Z',release='f'.repeat(24);
+ writeFileSync(join(d,'dist','build-receipt.json'),JSON.stringify({git:candidate,release,built:stamp}));
+ writeFileSync(join(d,'dist','app.html'),'built:"'+stamp+'"');
+ const normalized=normalizedBuild(d,candidate),raw=deploymentFingerprint(d);
+ writeFileSync(join(d,'dist','qa-build-receipt.json'),JSON.stringify({sourceCommit:candidate}));
+ assert.throws(()=>normalizedBuild(d,candidate));
+ assert.deepEqual(normalizedBuild(d,candidate,{afterStamp:true}),normalized);
+ assert.notDeepEqual(deploymentFingerprint(d),raw);
+ writeFileSync(join(d,'worker.js'),'two');assert.notEqual(deploymentFingerprint(d).tracked,raw.tracked);
+ symlinkSync(join(d,'worker.js'),join(d,'dist','escape'));assert.throws(()=>deploymentFingerprint(d));
+});
+test('workflow formal split only on selected release; original final step and credentials remain separate',()=>{
+ const yaml=readFileSync(new URL('../.github/workflows/reusable-qa-request.yml',import.meta.url),'utf8');
+ const external=yaml.split('  gate49-external:')[1].split('\n  request:')[0];
+ assert.match(external,/needs\.preflight\.outputs\.formal_core == 'true'/);
+ assert.match(external,/needs\.preflight\.outputs\.operation == 'release'/);
+ assert.doesNotMatch(external,/CANDIDATE_DEPLOY_TOKEN|CLOUDFLARE_API_TOKEN|CANDIDATE_READ_TOKEN|concurrency:/);
+ assert.match(external,/Gate 49 proof uploaded \$\{\{ steps.external-proof.outputs.artifact-id \}\}/);
+ const validation=yaml.split('      - name: Formal core validate once without deployment credentials')[1].split('      - name: Automatically select scope, validate and publish QA once')[0];
+ assert.doesNotMatch(validation,/CLOUDFLARE|DEPLOY_TOKEN/);
+ const final=yaml.split('      - name: Automatically select scope, validate and publish QA once')[1].split('      - name: Write public scheduled publication receipt')[0];
+ assert.match(final,/id: publish/);assert.match(final,/node scripts\/qa-formal-core.mjs publish/);assert.match(final,/node scripts\/run-candidate.mjs release/);
+ assert.equal(JSON.parse(readFileSync(new URL('../.github/qa-formal-core-pilot.json',import.meta.url),'utf8')).enabled,false);
+});

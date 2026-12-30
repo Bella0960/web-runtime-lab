@@ -11,15 +11,18 @@ import {RECOVERY as RECOVERY699,exactFailedRun as exactFailedRun699,exactReconci
 // Match the complete known controller job graph; a renamed, new, missing or
 // partly executed job cannot qualify. Never ignore failure of an actual QA job.
 function failedBeforeHandoff(run,jobs){
-  if(run.event!=='schedule'||run.status!=='completed'||run.conclusion!=='failure'||jobs.length!==5)return false;
+  if(run.event!=='schedule'||run.status!=='completed'||run.conclusion!=='failure'||![5,6].includes(jobs.length))return false;
   const pre=jobs.filter(j=>j.name==='preflight');
   if(pre.length!==1||pre[0].status!=='completed'||pre[0].conclusion!=='failure')return false;
   const steps=pre[0].steps;
   const expected=[["Set up job","success"],["Run actions/checkout@v4","success"],["Run actions/setup-node@v4","success"],["Validate immutable request","skipped"],["Pull exact candidate from successful source handoff","failure"],["Post Run actions/setup-node@v4","skipped"],["Post Run actions/checkout@v4","success"],["Complete job","success"]];
+  if(jobs.length===6)expected.splice(5,0,['Select exact reviewed formal core pilot','skipped']);
   if(!Array.isArray(steps)||steps.length!==expected.length||!expected.every(([name,conclusion],i)=>
     steps[i]?.status==='completed'&&steps[i]?.name===name&&steps[i]?.conclusion===conclusion))return false;
   const suffix=' ${{ needs.preflight.outputs.sha }}';
-  return ['request-contract','Owner approval'+suffix,'QA request'+suffix,'Full QA regression'+suffix].every(name=>{
+  const names=['request-contract','Owner approval'+suffix,'QA request'+suffix,'Full QA regression'+suffix];
+  if(jobs.length===6)names.push('Gate 49 external'+suffix);
+  return names.every(name=>{
     const m=jobs.filter(j=>j.name===name);
     return m.length===1&&m[0].status==='completed'&&m[0].conclusion==='skipped'&&
       (m[0].steps===null||Array.isArray(m[0].steps)&&m[0].steps.length===0);
@@ -71,6 +74,11 @@ export function clearHistory(daily,requests,current,loadJobs,recovered=()=>false
     const release=jobs.find(job=>job.steps?.some(step=>
       step.name==='Automatically select scope, validate and publish QA once' && step.conclusion==='success'));
     if(!release)continue;
+    const formal=release.steps?.some(s=>s.name==='Formal core validate once without deployment credentials'&&s.conclusion==='success');
+    const external=jobs.filter(j=>j.name.startsWith('Gate 49 external '));
+    if(formal){
+      if(external.length!==1||external[0].conclusion!=='success'||external[0].name!=='Gate 49 external '+release.name.slice('QA request '.length))return false;
+    }else if(external.length>1||external.some(j=>j.conclusion!=='skipped'))return false;
     return release.conclusion==='success' && jobs.every(job=>!job.name.startsWith('Full QA regression ')||
       ['success','skipped'].includes(job.conclusion));
   }

@@ -7,10 +7,9 @@ import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {makePlan,minimumTests,fileId,workflowPath} from '../scripts/qa-gate49-proof.mjs';
 import {readExternalProof,decodeProofArchive} from '../scripts/qa-gate49-artifact.mjs';
-const history=JSON.parse(readFileSync(new URL('../experiments/gate49/manifest.json',import.meta.url)));
-const files=history.inventory.map(x=>x.file);
+import {history,files} from './qa-gate49-fixture.mjs';
 const p=makePlan({bindings:{candidate:'a'.repeat(40),baseline:'b'.repeat(40),controller:'c'.repeat(40),lock:'d'.repeat(64),runId:11,attempt:1,workflowId:22,workflow:workflowPath,repository:'owner/repo',node:'v22.22.0',platform:'linux',arch:'x64'},tracked:files,discovered:files,history});
-const b=p.bindings;const counts=f=>({tests:minimumTests(f),failed:0,passed:minimumTests(f),cancelled:0,skipped:0,todo:0,topLevel:minimumTests(f),suites:0});
+const b=p.bindings;const counts=f=>({tests:minimumTests(p,f),failed:0,passed:minimumTests(p,f),cancelled:0,skipped:0,todo:0,topLevel:minimumTests(p,f),suites:0});
 const receipt={protocol:'formal-core-shard-v1',bindings:b,planDigest:p.digest,part:1,build:{normalized:'e'.repeat(64),files:100,release:'f'.repeat(24)},elapsedMs:10,rows:p.parts[1].files.map(f=>({id:fileId(f),first:counts(f),final:counts(f),retry:false}))};
 function zip(extra=false){
  const dir=mkdtempSync(join(tmpdir(),'gate49-unit-'));try{writeFileSync(join(dir,'proof.json'),JSON.stringify(receipt));if(extra)writeFileSync(join(dir,'extra.txt'),'private');const r=spawnSync('zip',['-q','archive.zip','proof.json',...(extra?['extra.txt']:[])],{cwd:dir});assert.equal(r.status,0);return readFileSync(join(dir,'archive.zip'));}finally{rmSync(dir,{recursive:true,force:true});}

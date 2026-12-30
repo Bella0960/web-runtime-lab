@@ -51,7 +51,7 @@ export function verifyJoinedPermit({plan,local,permit,publicKey,wallNow=Date.now
   assert.ok(Number.isSafeInteger(b.joined.retries)&&b.joined.retries>=0&&b.joined.retries<=2);
   for(const key of ['failed','cancelled','skipped','todo'])assert.equal(b.joined.aggregate[key],0);
   assert.equal(b.joined.aggregate.tests,b.joined.aggregate.passed);
-  assert.ok(b.joined.aggregate.tests>=local.rows.reduce((n,r)=>n+r.final.tests,0)&&b.joined.aggregate.tests>=plan.inventory.reduce((n,f)=>n+minimumTests(f),0));
+  assert.ok(b.joined.aggregate.tests>=local.rows.reduce((n,r)=>n+r.final.tests,0)&&b.joined.aggregate.tests>=plan.inventory.reduce((n,f)=>n+minimumTests(plan,f),0));
   return b.joined;
 }
 // The product adapter must instantiate this once at gate49 and consume the

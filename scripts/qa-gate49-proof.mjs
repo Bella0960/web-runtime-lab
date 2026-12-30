@@ -13,14 +13,8 @@ const sorted = xs => [...xs].sort();
 const unique = xs => new Set(xs).size===xs.length;
 const digest = x => createHash('sha256').update(x).digest('hex');
 export const fileId = x => digest(x).slice(0,16);
-const historical=JSON.parse(readFileSync(new URL('../experiments/gate49/baseline-test-counts.json',import.meta.url)));
-const floors=Object.freeze(historical.counts);
-assert.equal(historical.sourceCommit,'8bc49f9789e254b56a0441c9a688459e47d20501');
-assert.equal(historical.experimentRun,52755699381);
-assert.equal(Object.keys(floors).length,552);
-assert.ok(Object.values(floors).every(num));
-assert.equal(Object.values(floors).reduce((a,b)=>a+b,0),3952);
-export const minimumTests=file=>floors[file]??1;
+export const trustedHistory=Object.freeze(JSON.parse(readFileSync(new URL('./qa-gate49-baseline.json',import.meta.url))));
+export const minimumTests=(plan,file)=>plan.minimumCounts[fileId(file)]??1;
 export const workflowPath = '.github/workflows/reusable-qa-request.yml';
 const countFields = ['tests','failed','passed','cancelled','skipped','todo','topLevel','suites'];
 const retryable = new Set(['tests/animated-beauty.browser.test.mjs','tests/desktop-dock-global-style.browser.test.mjs','tests/workbench-complete-beauty.browser.test.mjs']);
@@ -57,27 +51,29 @@ function binding(x) {
   eq(x.platform,'linux');eq(x.arch,'x64');
   return {candidate:x.candidate,baseline:x.baseline,controller:x.controller,lock:x.lock,runId:x.runId,attempt:x.attempt,workflowId:x.workflowId,workflow:x.workflow,repository:x.repository,node:x.node,platform:x.platform,arch:x.arch};
 }
-export function makePlan({bindings,tracked,discovered,history}){
+export function makePlan({bindings,tracked,discovered,history=trustedHistory}){
   const b=binding(bindings);
-  // First deployment pilot is anchored to the exact successful historical
-  // inventory/partition evidence. Additive normal tests stay in the union.
   assert.equal(history.version,1);
   eq(history.sourceCommit,'8bc49f9789e254b56a0441c9a688459e47d20501');
-  eq(history.baselineRun,52744166754);
-  const baseline=history.inventory.map(x=>x.file);
-  assert.ok(unique(baseline)&&baseline.length===552);
-  sameFiles(baseline,Object.keys(floors));
-  eq(history.shards.length,2);
-  sameFiles(history.shards.flatMap(s=>s.files),baseline);
+  eq(history.baselineRun,52744166754);eq(history.experimentRun,52755699381);
+  eq(history.parts.map(s=>s.id),[0,1]);
+  const rows=history.parts.flatMap(s=>s.files);
+  assert.ok(rows.length===552&&unique(rows.map(r=>r.id))&&rows.every(r=>/^[0-9a-f]{16}$/.test(r.id)&&num(r.tests)));
+  eq(rows.reduce((n,r)=>n+r.tests,0),3952);
+  // Public control tree stores only hashed test IDs and counts. Recover
+  // real paths exclusively from the exact candidate's tracked inventory.
+  const idPaths=new Map(tracked.filter(possibleNodeTest).map(f=>[fileId(f),f]));
+  const baseline=rows.map(r=>idPaths.get(r.id));assert.ok(baseline.every(Boolean));
   const inv=checkedInventory(tracked,discovered,baseline);
-  const parts=history.shards.map((s,i)=>({id:i,files:[...s.files],estimatedMs:i===0?467828:612903}));
+  const parts=history.parts.map((s,i)=>({id:i,files:s.files.map(r=>idPaths.get(r.id)),estimatedMs:i===0?467828:612903}));
+  const minimumCounts=Object.fromEntries(rows.map(r=>[r.id,r.tests]));
   for(const path of inv.filter(p=>!baseline.includes(p))){
     const p=parts[0].estimatedMs<=parts[1].estimatedMs?parts[0]:parts[1];
-    p.files.push(path);p.estimatedMs+=30000; // estimate only; does not affect safety
+    p.files.push(path);p.estimatedMs+=30000;minimumCounts[fileId(path)]=1;
   }
   for(const p of parts)p.files.sort();
   sameFiles(parts.flatMap(p=>p.files),inv);
-  const plan={protocol:'formal-core-plan-v1',bindings:b,inventory:inv,parts:parts.map(p=>({id:p.id,files:p.files})),local:0,external:1};
+  const plan={protocol:'formal-core-plan-v1',bindings:b,inventory:inv,minimumCounts,parts:parts.map(p=>({id:p.id,files:p.files})),local:0,external:1};
   return {...plan,digest:digest(JSON.stringify(plan))};
 }
 export function checkPlan(plan) {
@@ -85,7 +81,9 @@ export function checkPlan(plan) {
   assert.equal(p.protocol,'formal-core-plan-v1');eq(p.bindings,binding(p.bindings));
   eq(p.local,0);eq(p.external,1);
   assert.ok(p.inventory.length>=552&&unique(p.inventory)&&p.inventory.every(pathOk));
-  assert.ok(Object.keys(floors).every(f=>p.inventory.includes(f)));
+  sameFiles(Object.keys(p.minimumCounts),p.inventory.map(fileId));
+  assert.ok(Object.values(p.minimumCounts).every(num));
+  assert.ok(Object.values(p.minimumCounts).reduce((a,b)=>a+b,0)>=3952);
   eq(p.parts.length,2);eq(p.parts.map(x=>x.id),[0,1]);
   sameFiles(p.parts.flatMap(x=>x.files),p.inventory);
   assert.ok(p.parts.every(s=>s.files.length>0));
@@ -105,7 +103,7 @@ export function validateReceipt(plan,receipt,partId) {
   for(const r of receipt.rows){
     const file=expected.get(r.id);assert.ok(file);
     assert.ok(countsOk(r.first));clean(r.final);
-    assert.ok(r.first.tests>=minimumTests(file)&&r.final.tests>=minimumTests(file),'historical test floor not met');
+    assert.ok(r.first.tests>=minimumTests(plan,file)&&r.final.tests>=minimumTests(plan,file),'historical test floor not met');
     // The first run cannot contain skips/cancellations/todos even when retryable.
     eq(r.first.cancelled,0);eq(r.first.skipped,0);eq(r.first.todo,0);
     if(r.retry===true){

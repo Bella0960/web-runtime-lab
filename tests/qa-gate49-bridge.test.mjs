@@ -4,10 +4,9 @@ import {readFileSync,writeFileSync,symlinkSync} from 'node:fs';
 import {generateKeyPairSync} from 'node:crypto';
 import {makePlan,minimumTests,fileId,workflowPath} from '../scripts/qa-gate49-proof.mjs';
 import {createGate49Bridge,verifyJoinedPermit,createPermitConsumer} from '../scripts/qa-gate49-bridge.mjs';
-const history=JSON.parse(readFileSync(new URL('../experiments/gate49/manifest.json',import.meta.url)));
-const files=history.inventory.map(x=>x.file);
+import {history,files} from './qa-gate49-fixture.mjs';
 const p=makePlan({bindings:{candidate:'a'.repeat(40),baseline:'b'.repeat(40),controller:'c'.repeat(40),lock:'d'.repeat(64),runId:11,attempt:1,workflowId:22,workflow:workflowPath,repository:'owner/repo',node:'v22.22.0',platform:'linux',arch:'x64'},tracked:files,discovered:files,history});
-const counts=f=>({tests:minimumTests(f),failed:0,passed:minimumTests(f),cancelled:0,skipped:0,todo:0,topLevel:minimumTests(f),suites:0});
+const counts=f=>({tests:minimumTests(p,f),failed:0,passed:minimumTests(p,f),cancelled:0,skipped:0,todo:0,topLevel:minimumTests(p,f),suites:0});
 function receipt(id){return {protocol:'formal-core-shard-v1',bindings:p.bindings,planDigest:p.digest,part:id,build:{normalized:'e'.repeat(64),files:100,release:'f'.repeat(24)},elapsedMs:10,rows:p.parts[id].files.map(f=>({id:fileId(f),first:counts(f),final:counts(f),retry:false}))};}
 const origin={jobId:100,artifactId:200,archiveSha256:'5'.repeat(64)};
 const verify=(bridge,local,permit)=>verifyJoinedPermit({plan:p,local,permit,publicKey:bridge.childEnv.QA_GATE49_PUBLIC_KEY});
