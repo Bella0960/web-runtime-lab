@@ -4,7 +4,8 @@ import {readFileSync,mkdtempSync,mkdirSync,writeFileSync,rmSync,symlinkSync} fro
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
-import {selectPilot,safeValidationEnv,deploymentFingerprint,normalizedBuild,completeGates,makeValidationRecord,requireValidationRecord} from '../scripts/qa-formal-core.mjs';
+import {EventEmitter} from 'node:events';
+import {selectPilot,assertFinalInventory,validationGuard,safeValidationEnv,deploymentFingerprint,normalizedBuild,completeGates,makeValidationRecord,requireValidationRecord} from '../scripts/qa-formal-core.mjs';
 import {makePlan,workflowPath} from '../scripts/qa-gate49-proof.mjs';
 const candidate='a'.repeat(40),baseline='b'.repeat(40),policy={version:1,enabled:true,candidate,baseline,adapterSha256:'c'.repeat(64)};
 import {history,files} from './qa-gate49-fixture.mjs';
@@ -16,9 +17,42 @@ test('formal pilot stays off by default; enables only exact reviewed core releas
  assert.equal(selectPilot({version:1,enabled:false},{operation:'release',candidate}),null);
  assert.equal(selectPilot(policy,{operation:'verify',candidate}),null);
  assert.equal(selectPilot(policy,{operation:'release',candidate:'e'.repeat(40)}),null);
- assert.equal(selectPilot(policy,{operation:'release',candidate,baseline:'e'.repeat(40)}),null);
- assert.equal(selectPilot(policy,{operation:'release',candidate,baseline}).candidate,candidate);
+ assert.throws(()=>selectPilot(policy,{operation:'release',candidate,baseline:'e'.repeat(40),event:'push'}),/baseline mismatch/);
+ assert.equal(selectPilot(policy,{operation:'release',candidate,baseline,event:'schedule'}).candidate,candidate);
+ assert.throws(()=>selectPilot(policy,{operation:'release',candidate,baseline:'',event:'schedule'}),/baseline missing/);
+ assert.throws(()=>selectPilot(policy,{operation:'release',candidate,event:'schedule'}),/baseline missing/);
+ assert.equal(selectPilot(policy,{operation:'release',candidate,baseline:'',event:'push'}).baseline,baseline);
+ assert.equal(selectPilot(policy,{operation:'release',candidate,event:'workflow_dispatch'}).baseline,baseline);
+ assert.throws(()=>selectPilot(policy,{operation:'release',candidate,event:'pull_request'}),/unknown pilot request event/);
  assert.throws(()=>selectPilot({...policy,adapterSha256:'invalid'},{operation:'release',candidate}));
+});
+test('final filesystem inventory refuses an ignored test added after validation began',t=>{
+ const d=mkdtempSync(join(tmpdir(),'formal-core-inventory-'));t.after(()=>rmSync(d,{recursive:true,force:true}));
+ const git=(...args)=>execFileSync('git',args,{cwd:d,stdio:'ignore'});
+ git('init');mkdirSync(join(d,'tests'));
+ const f='tests/approved.test.mjs';
+ writeFileSync(join(d,f),'// approved');
+ writeFileSync(join(d,'.gitignore'),'tests/generated.test.mjs\n');
+ git('add',f,'.gitignore');
+ assertFinalInventory(d,{inventory:[f]});
+ writeFileSync(join(d,'tests/generated.test.mjs'),'// generated');
+ assert.throws(()=>assertFinalInventory(d,{inventory:[f]}));
+ rmSync(join(d,'tests/generated.test.mjs'));
+ assert.throws(()=>assertFinalInventory(d,{inventory:[f,'tests/missing.test.mjs']}));
+});
+test('formal validation checks monotonic deadline even before timer fires',()=>{
+ let now=0;const signals=new EventEmitter(),guard=validationGuard({maxMs:60000,now:()=>now,signals});
+ try{guard.check();now=60000;assert.throws(()=>guard.check(),/expired/);assert.equal(guard.controller.signal.aborted,true);}
+ finally{guard.close();}
+ assert.equal(signals.listenerCount('SIGINT'),0);assert.equal(signals.listenerCount('SIGTERM'),0);
+});
+test('both termination signals cancel validation and listeners are removed',()=>{
+ for(const name of ['SIGINT','SIGTERM']){
+  const signals=new EventEmitter(),guard=validationGuard({maxMs:60000,signals});
+  try{signals.emit(name);assert.equal(guard.controller.signal.aborted,true);assert.throws(()=>guard.check(),/cancelled/);}
+  finally{guard.close();}
+  assert.equal(signals.listenerCount(name),0);
+ }
 });
 test('candidate test environment never receives credentials or workflow write channels',()=>{
  const env=safeValidationEnv({PATH:'/bin',CLOUDFLARE_API_TOKEN:'x',GH_TOKEN:'y',GITHUB_TOKEN:'z',SOURCE_READ_TOKEN:'x',GITHUB_OUTPUT:'/tmp/file',GITHUB_ENV:'/tmp/env',NODE_OPTIONS:'unsafe',QA_TRUSTED_SCOPE:'1',QA_REQUIRE_FULL:'0',QA_RECEIPT_URL:'hidden'});
