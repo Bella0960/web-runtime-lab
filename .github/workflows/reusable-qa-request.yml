@@ -191,6 +191,27 @@ jobs:
           } catch { fail(); }
           console.log('Immutable candidate and approved branch confirmed.');
           JS
+      - name: Select the reviewed pinned browser cache
+        id: browser-pin
+        if: github.event_name != 'schedule' || steps.recheck.outputs.publish == 'true'
+        run: node scripts/qa-browser-cache.mjs select candidate/package-lock.json
+      - name: Restore only pinned browser binaries
+        id: browser-cache
+        if: steps.browser-pin.outputs.enabled == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: qa-browser-bin-v1-ubuntu24-x64-playwright-1.64.1
+      - name: Prepare trusted pinned binaries before any candidate code
+        if: steps.browser-pin.outputs.enabled == 'true' && steps.browser-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 10
+        run: node scripts/qa-browser-cache.mjs install
+      - name: Save only trusted browser binaries before any candidate code
+        if: steps.browser-pin.outputs.enabled == 'true' && steps.browser-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: qa-browser-bin-v1-ubuntu24-x64-playwright-1.64.1
       - name: Verify once without deployment credentials
         if: needs.preflight.outputs.operation == 'verify'
         env:

@@ -67,7 +67,13 @@ test('current request preserves restricted checkout and QA-only runner boundarie
   assert.match(yaml,/secrets\.CANDIDATE_READ_TOKEN/);
   assert.match(runner,/args\.push\('--qa-only'\)/);
   assert.doesNotMatch(runner,/args\.push\('--deploy'\)/);
-  assert.doesNotMatch(yaml,/actions\/cache|working-directory: candidate/);
+  assert.doesNotMatch(yaml,/working-directory: candidate/);
+  const cache = yaml.split('      - name: Select the reviewed pinned browser cache')[1].split('      - name: Verify once without deployment credentials')[0];
+  assert.equal((yaml.match(/uses: actions\/cache\//g)||[]).length,2);
+  assert.equal((cache.match(/path: ~\/\.cache\/ms-playwright/g)||[]).length,2);
+  assert.equal((cache.match(/key: qa-browser-bin-v1-ubuntu24-x64-playwright-1\.64\.1/g)||[]).length,2);
+  assert.doesNotMatch(cache,/restore-keys|secrets\.|CLOUDFLARE|run-candidate|working-directory: candidate/);
+  assert.match(cache,/node scripts\/qa-browser-cache\.mjs install[\s\S]*actions\/cache\/save@v4/);
   const artifact = yaml.split('uses: actions/upload-artifact@v4')[1].split('      - name:')[0];
   assert.match(artifact,/path: \$\{\{ runner.temp \}\}\/qa-publication.json/);
   assert.equal(yaml.match(/uses: actions\/upload-artifact@v4/g).length, 1);
@@ -375,3 +381,9 @@ test('only exact post-upload failure with all 51 ordered sealed passes is recove
  assert.match(workflow,/group: sealed-candidate/);
  assert.doesNotMatch(workflow,/run-candidate|wrangler|npm ci|npm run build|: write/);
 });
+
+ test('browser cache accepts only exact official package pins, never unknown version or registry',async()=>{
+ const {approvedLock}=await import('../scripts/qa-browser-cache.mjs');
+ const lock={packages:{'node_modules/playwright':{version:'1.64.1',integrity:'sha512-HCrVhHr5QQuwYoswEUGTb7gGp522yflbv/ST8nF4sFWGuLjQCt17Q/EubpGGSNKYn1tsTCPZxqHhHCfVURu7UA==',resolved:'https://registry.npmjs.org/playwright/-/playwright-1.64.1.tgz'},'node_modules/playwright-core':{version:'1.64.1',integrity:'sha512-BC4s8y6SEVA6Q1rSxZTto8hI1KUI3xXlHGZgvGqP4IqPdI/a6FX9H29IDNz7vKo9l21b6LfYosScPL6M3xxyDQ==',resolved:'https://registry.npmjs.org/playwright-core/-/playwright-core-1.64.1.tgz'}}};
+ assert.ok(approvedLock(lock));for(const field of ['version','integrity','resolved']){const changed=structuredClone(lock);changed.packages['node_modules/playwright-core'][field]='unknown';assert.equal(approvedLock(changed),false);}assert.equal(approvedLock({}),false);
+ });
