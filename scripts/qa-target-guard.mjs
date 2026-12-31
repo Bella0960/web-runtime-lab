@@ -25,7 +25,7 @@ export function assertApprovedQaTarget(releaseSource, configSource) {
     throw new Error('QA public URL policy changed');
   }
   if (!source.includes('const qaOnly = process.argv.includes(\'--qa-only\')') ||
-      !source.includes("run('npx', ['--yes', 'wrangler@4', 'deploy', '--config', 'wrangler.qa.jsonc'])")) {
+      !source.includes("run('npx', ['--yes', 'wrangler@4', 'deploy', '--config', 'wrangler.qa.jsonc'], false, { keepDeployCredentials: true })")) {
     throw new Error('QA-only release contract changed');
   }
   return config.name;
