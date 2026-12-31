@@ -52,26 +52,58 @@ export function rowsFromLedger(plan,part,first,retryFiles,again){
  }
  return rows.sort((a,b)=>a.id.localeCompare(b.id));
 }
+// Only fixed categories and inventory-derived hashes are allowed out of the
+// sealed controller runner. Never print ledger names, messages or raw TAP.
+export function shardDiagnostics(plan,part,files,raw,status){
+ const expected=new Set(plan.parts[part].files),selected=new Set(files.filter(f=>expected.has(f)));
+ const issues=new Map();
+ const add=(file,reason)=>{if(selected.has(file)){const id=fileId(file);issues.set(id+':'+reason,{id,reason});}};
+ const wrappers=new Set();
+ for(const row of Array.isArray(raw?.completedFiles)?raw.completedFiles:[]){
+  if(!selected.has(row?.file))continue;
+  wrappers.add(row.file);if(row.passed!==true)add(row.file,'wrapper-failed');
+ }
+ for(const row of Array.isArray(raw?.summaries)?raw.summaries:[]){
+  if(!selected.has(row?.file))continue;
+  const n=row.counts;
+  if(row.success!==true||n?.failed>0)add(row.file,'test-failed');
+  if(n?.cancelled>0||n?.skipped>0||n?.todo>0)add(row.file,'unsafe-count');
+  if(Number.isSafeInteger(n?.tests)&&n.tests<plan.minimumCounts[fileId(row.file)])add(row.file,'historical-floor');
+ }
+ if(raw)for(const file of selected)if(!wrappers.has(file))add(file,'missing-wrapper');
+ return {part,exit:status===0?'pass':status===1?'fail':'incomplete',ledger:raw?'present':'missing',selected:selected.size,completed:wrappers.size,issues:[...issues.values()].slice(0,40)};
+}
+
 export async function runProofShard(cwd,plan,part,env){
  checkPlan(plan);assert.ok([0,1].includes(part));
  assertFinalInventory(cwd,plan);
  const build=normalizedBuild(cwd,plan.bindings.candidate);
  const validator=await import(pathToFileURL(join(cwd,'scripts/qa-full-regression.mjs')).href);
- const work=mkdtempSync(join(env.RUNNER_TEMP,'formal-shard-'));let n=0;const started=performance.now();
+ const work=mkdtempSync(join(env.RUNNER_TEMP,'formal-shard-'));let n=0,phase='initial';const started=performance.now();
  try{
   const invoke=files=>{
    const ledgerPath=join(work,'ledger-'+(++n)+'.json'),log=join(work,'private-'+n+'.log'),fd=openSync(log,'wx',0o600);
    let result;try{result=spawnSync(process.execPath,['--test','--test-concurrency='+(files.length===1?1:3),'--test-reporter=./scripts/qa-timings.mjs',...files],{cwd,env:{...safeTestEnv(env),QA_FILE_VERDICTS:ledgerPath},stdio:['ignore',fd,fd],shell:false,timeout:30*60_000});}finally{closeSync(fd);}
    const status=result.error||result.signal?null:result.status;
-   const ledger=validator.validateLedger(readJson(ledgerPath),status,files.length===1?files[0]:undefined);
+   phase='ledger';
+   const raw=readJson(ledgerPath);
+   const previous=process.env.QA_LEDGER_DIAGNOSTICS;let ledger;
+   try{process.env.QA_LEDGER_DIAGNOSTICS='1';ledger=validator.validateLedger(raw,status,files.length===1?files[0]:undefined);}
+   finally{if(previous===undefined)delete process.env.QA_LEDGER_DIAGNOSTICS;else process.env.QA_LEDGER_DIAGNOSTICS=previous;}
+   const diag=shardDiagnostics(plan,part,files,raw,status);
+   if(!ledger||status!==0||diag.issues.length)console.error('FORMAL_SHARD_DIAGNOSTIC:'+JSON.stringify(diag));
    assert.ok(ledger,'missing or invalid complete-file ledger');assert.deepEqual([...ledger.all.keys()].sort(),[...files].sort());return {status,ledger};
   };
   const first=invoke(plan.parts[part].files);
+  phase='file-verdicts';
   const rows=rowsFromLedger(plan,part,first.ledger,validator.permittedRetries(first.ledger),f=>invoke([f]));
+  phase='post-test-inventory-build';
   assertFinalInventory(cwd,plan);assert.deepEqual(build,normalizedBuild(cwd,plan.bindings.candidate));
   const receipt={protocol:'formal-core-shard-v1',bindings:plan.bindings,planDigest:plan.digest,part,build,elapsedMs:Math.max(1,Math.round(performance.now()-started)),rows};
+  phase='receipt-contract';
   return validateReceipt(plan,receipt,part);
- }finally{rmSync(work,{recursive:true,force:true});}
+ }catch(e){console.error('FORMAL_SHARD_FAILED_PHASE:'+part+':'+phase);throw e;}
+ finally{rmSync(work,{recursive:true,force:true});}
 }
 export async function runLocalGate49({cwd=process.cwd(),plan,env=process.env}){
  cwd=realpathSync(cwd);const {localPath,permitPath}=verifyLocalInputs(cwd,plan,env);

@@ -14,6 +14,7 @@ import {runProofShard} from './qa-gate49-product-local.mjs';
 import {trackedFiles,actualFiles,regular,assertFinalInventory,normalizedBuild} from './qa-gate49-fs.mjs';
 export {assertFinalInventory,normalizedBuild} from './qa-gate49-fs.mjs';
 import {assertApprovedQaTarget} from './qa-target-guard.mjs';
+import {summarizeSealedFailure,summarizeSealedNodeFailures} from './sealed-failure-summary.mjs';
 
 const root=dirname(dirname(new URL(import.meta.url).pathname));
 const sha=x=>typeof x==='string'&&/^[0-9a-f]{40}$/.test(x);
@@ -146,6 +147,16 @@ async function callAdapter(cwd,op,input,result,env,signal){
   if(signal?.aborted)stop();
   const status=await new Promise((res,rej)=>{child.once('error',rej);child.once('close',res);});
   signal?.removeEventListener('abort',stop);clearTimeout(killTimer);
+  if(status!==0&&op==='validate'){
+   try{
+    if(lstatSync(log).size<=64*1024*1024){
+     const sealed=readFileSync(log,'utf8'),source=regular(cwd,'scripts/qa-direct-release.mjs').toString('utf8');
+     const paths=trackedFiles(cwd).filter(p=>/^tests\/[A-Za-z0-9._-]+\.test\.(mjs|js)$/.test(p));
+     const locations=summarizeSealedNodeFailures(sealed,paths.map(p=>p.slice(6))).map(x=>({id:fileId('tests/'+x.file),line:x.line,code:x.code}));
+     console.error('FORMAL_LOCAL_DIAGNOSTIC:'+JSON.stringify({stage:summarizeSealedFailure(source,sealed),locations}));
+    }else console.error('FORMAL_LOCAL_DIAGNOSTIC:oversize');
+   }catch{console.error('FORMAL_LOCAL_DIAGNOSTIC:unclassified');}
+  }
   assert.equal(status,0,'staged adapter failed; private logs withheld');
   assert.ok(!signal?.aborted);
   return readJson(result);
@@ -194,7 +205,7 @@ async function main(){
   const guard=validationGuard({maxMs}),controller=guard.controller;
   try {
    const input=join(dir,'validation-input.json');save(input,{snapshot,plan});
-   const wait=bridge.run({token:process.env.GH_TOKEN,signal:controller.signal,maxMs,localGraceMs:240000}).then(permit=>{if(permit.body.outcome!=='success'){controller.abort();throw Error('formal gate49 proof rejected');}return permit.body.joined;});
+   const wait=bridge.run({token:process.env.GH_TOKEN,signal:controller.signal,maxMs,localGraceMs:240000}).then(permit=>{if(permit.body.outcome!=='success'){const reason=permit.body.reason;console.error('FORMAL_JOIN_FAILURE:'+(['external-failed','local-failed','join-failed','deadline','aborted'].includes(reason)?reason:'unknown'));controller.abort();throw Error('formal gate49 proof rejected');}return permit.body.joined;});
    const child=callAdapter(cwd,'validate',input,join(dir,'product-verdict.json'),{...safeValidationEnv(process.env),...bridge.childEnv},controller.signal);
    let verdict,joined;
    try{[verdict,joined]=await Promise.all([child,wait]);}catch(e){controller.abort();await Promise.allSettled([child,wait]);throw e;}
