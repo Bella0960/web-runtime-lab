@@ -1,7 +1,7 @@
 {
   "version": 1,
   "enabled": true,
-  "candidate": "b5a8e0ba4373191056704e60e47845ff73278b45",
-  "baseline": "6ac2fd7f9ab014a9e06954940d93f04abdef59b6",
+  "candidate": "b2f6a01c0ca72ce27088c11f3c8e1710fd62aa79",
+  "baseline": "b5a8e0ba4373191056704e60e47845ff73278b45",
   "adapterSha256": "e8b7fc9c460eb901947ddfd653229fb9ef801d53236ce80bedccf535b9f8da7b"
 }
