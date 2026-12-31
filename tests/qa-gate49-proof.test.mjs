@@ -48,3 +48,15 @@ test('writer retry must contain both original browser cases',()=>{
  const row=r.rows[i];row.retry=true;row.first={...row.first,tests:2,passed:1,failed:1,topLevel:2};row.final={...row.final,tests:2,passed:2,failed:0,topLevel:2};assert.doesNotThrow(()=>validateReceipt(p,r,part));
  const bad=structuredClone(r);bad.rows[i].final={...bad.rows[i].final,tests:1,passed:1,topLevel:1};assert.throws(()=>validateReceipt(p,bad,part));
 });
+
+test('font library must reexecute both historical browser cases; persistent failure and skips reject',()=>{
+ const target='tests/chat-global-font-library.browser.test.mjs',more=files.includes(target)?files:[...files,target];
+ const p=makePlan({bindings,tracked:more,discovered:more,history}),part=p.parts.find(s=>s.files.includes(target)).id,r=receipt(p,part),i=r.rows.findIndex(x=>x.id===fileId(target));
+ assert.equal(minimumTests(p,target),2);
+ const row=r.rows[i];row.retry=true;row.first={...row.first,tests:2,passed:1,failed:1,topLevel:2};row.final={...row.final,tests:2,passed:2,failed:0,topLevel:2};assert.doesNotThrow(()=>validateReceipt(p,r,part));
+ const partial=structuredClone(r);partial.rows[i].final={...partial.rows[i].final,tests:1,passed:1,topLevel:1};assert.throws(()=>validateReceipt(p,partial,part));
+ const lowered=structuredClone(partial);lowered.rows[i].first={...lowered.rows[i].first,tests:1,passed:0,failed:1,topLevel:1};assert.throws(()=>validateReceipt(p,lowered,part));
+ const failed=structuredClone(r);failed.rows[i].final.passed=1;failed.rows[i].final.failed=1;assert.throws(()=>validateReceipt(p,failed,part));
+ const skipped=structuredClone(r);skipped.rows[i].first.passed=0;skipped.rows[i].first.skipped=1;assert.throws(()=>validateReceipt(p,skipped,part));
+ const cancelled=structuredClone(r);cancelled.rows[i].final.passed=1;cancelled.rows[i].final.cancelled=1;assert.throws(()=>validateReceipt(p,cancelled,part));
+});
