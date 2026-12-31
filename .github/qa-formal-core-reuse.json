@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "enabled": true,
+  "candidate": "ca708151502643d4a30b229aa8492518288a65e3",
+  "baseline": "a67ba4f6edc1fd09aa75275b0e77ee301405f711",
+  "priorController": "559bc121b48a5c853b2f7ab63303dc23a8eb4f40",
+  "priorRunId": 52903769398,
+  "priorAttempt": 1,
+  "jobId": 163784588381,
+  "artifactId": 18305640347,
+  "archiveSha256": "39e83d7e850bf42328d8b664d1557b8d0e1d0d40469369101e80ae83723dd6bb",
+  "contract": {
+    "scripts/qa-gate49-proof.mjs": "e6a3b7c348511fcc9714e069f91e37c17d11acc1",
+    "scripts/qa-gate49-product-local.mjs": "9c78ce0d7c7217e1870a838466e6010dfe58859d",
+    "scripts/qa-gate49-fs.mjs": "4c39f9904aca82fb4e48e5071bab63a8a86c67b4",
+    "scripts/qa-gate49-permit.mjs": "e163e27eeb947230b4312ba0c8694780b8e0e800",
+    "scripts/qa-gate49-baseline.json": "22a9df9db29bba1dc750fa90b6d3792f51113fe4",
+    "scripts/qa-browser-cache.mjs": "f3b4fb2e4db7b1362c3888ae3c6294ef70b6ca05"
+  }
+}
