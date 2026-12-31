@@ -51,7 +51,7 @@ test('PR validation cannot reach the existing release job',()=>{
 });
 
 test('both operations require the adaptive gate and verification has no deploy credentials',()=>{
-  const verify=yaml.split('      - name: Verify once without deployment credentials')[1].split('      - name: Automatically select scope')[0];
+  const verify=yaml.split('      - name: Verify once without deployment credentials')[1].split('      - name: Formal core lock-held preflight')[0];
   assert.match(verify,/QA_ADAPTIVE_RELEASE: '1'/);
   assert.doesNotMatch(verify,/CLOUDFLARE_|CANDIDATE_RELEASE_ACK|secrets\./);
   assert.match(yaml,/if \(!source\.includes\("process\.env\.QA_ADAPTIVE_RELEASE === '1'"\)\) fail\(\);/);
@@ -69,14 +69,17 @@ test('current request preserves restricted checkout and QA-only runner boundarie
   assert.doesNotMatch(runner,/args\.push\('--deploy'\)/);
   assert.doesNotMatch(yaml,/working-directory: candidate/);
   const cache = yaml.split('      - name: Select the reviewed pinned browser cache')[1].split('      - name: Verify once without deployment credentials')[0];
-  assert.equal((yaml.match(/uses: actions\/cache\//g)||[]).length,2);
+  assert.equal((yaml.match(/uses: actions\/cache\//g)||[]).length,3);
   assert.equal((cache.match(/path: ~\/\.cache\/ms-playwright/g)||[]).length,2);
   assert.equal((cache.match(/key: qa-browser-bin-v1-ubuntu24-x64-playwright-1\.64\.1/g)||[]).length,2);
   assert.doesNotMatch(cache,/restore-keys|secrets\.|CLOUDFLARE|run-candidate|working-directory: candidate/);
   assert.match(cache,/node scripts\/qa-browser-cache\.mjs install[\s\S]*actions\/cache\/save@v4/);
-  const artifact = yaml.split('uses: actions/upload-artifact@v4')[1].split('      - name:')[0];
+  const artifact = yaml.split('      - name: Archive public scheduled publication receipt')[1].split('      - name:')[0];
   assert.match(artifact,/path: \$\{\{ runner.temp \}\}\/qa-publication.json/);
-  assert.equal(yaml.match(/uses: actions\/upload-artifact@v4/g).length, 1);
+  assert.equal(yaml.match(/uses: actions\/upload-artifact@v4/g).length, 2);
+  const numericProof=yaml.split('      - name: Upload sanitized formal proof only')[1].split('      - name:')[0];
+  assert.match(numericProof,/path: \$\{\{ runner.temp \}\}\/proof.json/);
+  assert.doesNotMatch(numericProof,/dist|candidate\//);
   assert.match(runner,/stdio:\s*\['ignore', descriptor, descriptor, 'pipe'\]/);
   assert.match(runner,/unlinkSync\(outputPath\)/);
   assert.match(runner,/Expected candidate validation and safety gates are missing/);
@@ -102,7 +105,7 @@ test('scheduled publication needs owner environment approval and a fresh release
   assert.match(yaml, /vars.QA_AUTO_PULL == 'true'/);
   assert.match(yaml, /queue: max/);
   assert.match(yaml, /SOURCE_READ_TOKEN: \$\{\{ secrets.CANDIDATE_READ_TOKEN \}\}/);
-  const approval = yaml.split('  approve:')[1].split('\n  request:')[0];
+  const approval = yaml.split('  approve:')[1].split('\n  gate49-external:')[0];
   assert.doesNotMatch(approval, /secrets\.|run-candidate/);
   assert.match(yaml, /run: node scripts\/qa-candidate-pull.mjs recheck/);
   assert.match(yaml, /operation == 'release' && \(github.event_name != 'schedule' \|\| steps.recheck.outputs.publish == 'true'\)/);
@@ -224,7 +227,7 @@ test('scheduled and manual live regression are read-only and pinned to the canon
 });
 
 test('regression history can only raise release risk and never grants deployment',()=>{
-  const guard=yaml.split('      - name: Require full checks if recent regression is unresolved')[1].split('      - name: Automatically select scope')[0];
+  const guard=yaml.split('      - name: Require full checks if recent regression is unresolved')[1].split('      - name: Formal core lock-held preflight')[0];
   assert.match(guard,/qa-live-regression\.yml\/runs/);
   assert.match(guard,/if ! gh api/);
   assert.match(guard,/QA_REQUIRE_FULL=1/);
@@ -362,6 +365,14 @@ test('a discovery-only red schedule does not replace actual regression evidence'
       const j=id===2?discovery:previous;return {total_count:j.length,jobs:j}
     });
   assert.equal(check(),true);
+  const newer=structuredClone(jobs);newer[0].steps.splice(5,0,{name:'Select exact reviewed formal core pilot',status:'completed',conclusion:'skipped'});
+  newer.push({name:'Gate 49 external'+suffix,status:'completed',conclusion:'skipped',steps:[]});
+  assert.equal(check(poll,newer),true);
+  assert.equal(check(poll,newer.map((j,i)=>i===5?{...j,conclusion:'failure'}:j)),false);
+  assert.equal(check(poll,newer.map((j,i)=>i===5?{...j,name:'another job'}:j)),false);
+  assert.equal(check(poll,newer.map((j,i)=>i===5?{...j,steps:[{name:'ran'}]}:j)),false);
+  assert.equal(check(poll,jobs,[{...release,steps:[...release.steps,{name:'Formal core validate once without deployment credentials',conclusion:'success'}]},regression]),false);
+  assert.equal(check(poll,jobs,[{...release,steps:[...release.steps,{name:'Formal core validate once without deployment credentials',conclusion:'success'}]},regression,{name:'Gate 49 external known',conclusion:'success'}]),true);
   assert.equal(check(poll,jobs,[release,{...regression,conclusion:'failure'}]),false);
   assert.equal(check(poll,jobs,[],false),false);
   for(const prop of [{event:'push'},{status:'in_progress'},{conclusion:'cancelled'}])assert.equal(check({...poll,...prop}),false);

@@ -31,7 +31,14 @@ test('workflow does not provide deployment secrets for source checks', () => {
   const start = workflow.indexOf('  preflight:');
   const end = workflow.indexOf(release);
   assert.ok(start >= 0 && end > start);
-  assert.doesNotMatch(workflow.slice(start, end), /CANDIDATE_DEPLOY_TOKEN|CANDIDATE_ACCOUNT_ID|CLOUDFLARE_API_TOKEN/);
+  const preflight=workflow.indexOf('      - name: Formal core lock-held preflight');
+  const validate=workflow.indexOf('      - name: Formal core validate once without deployment credentials');
+  assert.ok(start<preflight&&preflight<validate&&validate<end);
+  const sensitive=/CANDIDATE_DEPLOY_TOKEN|CANDIDATE_ACCOUNT_ID|CLOUDFLARE_API_TOKEN/;
+  assert.doesNotMatch(workflow.slice(start,preflight),sensitive);
+  assert.match(workflow.slice(preflight,validate),/formal_core == 'true'.*operation == 'release'/);
+  assert.match(workflow.slice(preflight,validate),/CLOUDFLARE_API_TOKEN:.*secrets.CANDIDATE_DEPLOY_TOKEN/);
+  assert.doesNotMatch(workflow.slice(validate,end),sensitive);
   assert.match(workflow, /github\.actor == github\.repository_owner/);
   assert.match(workflow, /request\.confirmation !== 'qa-only'/);
   assert.match(workflow.slice(end), /if: needs\.preflight\.outputs\.operation == 'release'/);

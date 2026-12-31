@@ -1,0 +1,93 @@
+// Copied unchanged into the product release tools, invoked ONLY inside the
+// original gate loop at gate 49. No standalone CLI, deployment or token.
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {readFileSync,writeFileSync,renameSync,openSync,fstatSync,closeSync,mkdtempSync,rmSync,constants,realpathSync,existsSync} from 'node:fs';
+import {spawnSync,execFileSync} from 'node:child_process';
+import {join,dirname} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {setTimeout as sleep} from 'node:timers/promises';
+import {checkPlan,validateReceipt,fileId} from './qa-gate49-proof.mjs';
+import {assertFinalInventory,normalizedBuild,regular} from './qa-gate49-fs.mjs';
+import {createPermitConsumer} from './qa-gate49-permit.mjs';
+const digest=b=>createHash('sha256').update(b).digest('hex');
+const git=(cwd,...args)=>execFileSync('git',args,{cwd,encoding:'utf8',stdio:['ignore','pipe','ignore'],timeout:30000}).trim();
+function readJson(path){
+ let fd;try{fd=openSync(path,constants.O_RDONLY|constants.O_NOFOLLOW);}catch(e){if(e.code==='ENOENT')return null;throw e;}
+ try{const stat=fstatSync(fd);assert.ok(stat.isFile()&&stat.size>0&&stat.size<=2_000_000);const b=readFileSync(fd);assert.equal(b.length,stat.size);return JSON.parse(b);}finally{closeSync(fd);}
+}
+function safeTestEnv(env){
+ const out={};for(const k of ['PATH','HOME','USER','LOGNAME','LANG','LC_ALL','TZ','CI','GITHUB_ACTIONS','GITHUB_RUN_ID','GITHUB_RUN_ATTEMPT','GITHUB_SHA','RUNNER_TEMP','TMPDIR','PLAYWRIGHT_BROWSERS_PATH','PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD','NODE_EXTRA_CA_CERTS'])if(typeof env[k]==='string')out[k]=env[k];return out;
+}
+export function verifyLocalInputs(cwd,plan,env){
+ checkPlan(plan);
+ assert.equal(env.QA_GATE49_PROTOCOL,'formal-core-v1');
+ assert.equal(env.GITHUB_ACTIONS,'true');
+ assert.equal(Number(env.GITHUB_RUN_ID),plan.bindings.runId);
+ assert.equal(Number(env.GITHUB_RUN_ATTEMPT),plan.bindings.attempt);
+ assert.equal(env.GITHUB_SHA,plan.bindings.controller);
+ assert.equal(process.version,plan.bindings.node);
+ assert.equal(process.platform,plan.bindings.platform);assert.equal(process.arch,plan.bindings.arch);
+ assert.ok(!env.CLOUDFLARE_API_TOKEN&&!env.CLOUDFLARE_ACCOUNT_ID&&!env.GH_TOKEN&&!env.GITHUB_TOKEN);
+ assert.equal(git(cwd,'rev-parse','HEAD'),plan.bindings.candidate);
+ assert.equal(git(cwd,'status','--porcelain'),'');
+ assert.equal(digest(regular(cwd,'package-lock.json')),plan.bindings.lock);
+ assertFinalInventory(cwd,plan);
+ const root=realpathSync(env.RUNNER_TEMP),paths=['QA_GATE49_PLAN_PATH','QA_GATE49_LOCAL_PATH','QA_GATE49_PERMIT_PATH'].map(k=>env[k]);
+ assert.ok(paths.every(x=>typeof x==='string'&&dirname(x).startsWith(root+'/')&&realpathSync(dirname(x))===dirname(x)));
+ assert.equal(new Set(paths.map(dirname)).size,1);assert.equal(new Set(paths).size,3);
+ assert.deepEqual(readJson(paths[0]),plan);
+ assert.ok(typeof env.QA_GATE49_PUBLIC_KEY==='string'&&env.QA_GATE49_PUBLIC_KEY.includes('BEGIN PUBLIC KEY'));
+ return {localPath:paths[1],permitPath:paths[2]};
+}
+export function rowsFromLedger(plan,part,first,retryFiles,again){
+ const expected=plan.parts[part].files;
+ assert.deepEqual([...first.all.keys()].sort(),[...expected].sort());
+ assert.ok(Array.isArray(retryFiles)&&retryFiles.length===first.failed.length&&retryFiles.every(f=>first.failed.some(r=>r.file===f)));
+ const rows=[];
+ for(const [file,row] of first.all){
+  let final=row;
+  if(retryFiles.includes(file)){const ret=again(file);assert.equal(ret.status,0);assert.deepEqual([...ret.ledger.all.keys()],[file]);final=ret.ledger.all.get(file);assert.equal(final.counts.tests,row.counts.tests);}
+  rows.push({id:fileId(file),first:row.counts,final:final.counts,retry:retryFiles.includes(file)});
+ }
+ return rows.sort((a,b)=>a.id.localeCompare(b.id));
+}
+export async function runProofShard(cwd,plan,part,env){
+ checkPlan(plan);assert.ok([0,1].includes(part));
+ assertFinalInventory(cwd,plan);
+ const build=normalizedBuild(cwd,plan.bindings.candidate);
+ const validator=await import(pathToFileURL(join(cwd,'scripts/qa-full-regression.mjs')).href);
+ const work=mkdtempSync(join(env.RUNNER_TEMP,'formal-shard-'));let n=0;const started=performance.now();
+ try{
+  const invoke=files=>{
+   const ledgerPath=join(work,'ledger-'+(++n)+'.json'),log=join(work,'private-'+n+'.log'),fd=openSync(log,'wx',0o600);
+   let result;try{result=spawnSync(process.execPath,['--test','--test-concurrency='+(files.length===1?1:3),'--test-reporter=./scripts/qa-timings.mjs',...files],{cwd,env:{...safeTestEnv(env),QA_FILE_VERDICTS:ledgerPath},stdio:['ignore',fd,fd],shell:false,timeout:30*60_000});}finally{closeSync(fd);}
+   const status=result.error||result.signal?null:result.status;
+   const ledger=validator.validateLedger(readJson(ledgerPath),status,files.length===1?files[0]:undefined);
+   assert.ok(ledger,'missing or invalid complete-file ledger');assert.deepEqual([...ledger.all.keys()].sort(),[...files].sort());return {status,ledger};
+  };
+  const first=invoke(plan.parts[part].files);
+  const rows=rowsFromLedger(plan,part,first.ledger,validator.permittedRetries(first.ledger),f=>invoke([f]));
+  assertFinalInventory(cwd,plan);assert.deepEqual(build,normalizedBuild(cwd,plan.bindings.candidate));
+  const receipt={protocol:'formal-core-shard-v1',bindings:plan.bindings,planDigest:plan.digest,part,build,elapsedMs:Math.max(1,Math.round(performance.now()-started)),rows};
+  return validateReceipt(plan,receipt,part);
+ }finally{rmSync(work,{recursive:true,force:true});}
+}
+export async function runLocalGate49({cwd=process.cwd(),plan,env=process.env}){
+ cwd=realpathSync(cwd);const {localPath,permitPath}=verifyLocalInputs(cwd,plan,env);
+ assert.ok(!existsSync(localPath)&&!existsSync(permitPath),'gate49 already started');
+ const local=await runProofShard(cwd,plan,0,env);
+ verifyLocalInputs(cwd,plan,env);
+ const tmp=localPath+'.new';writeFileSync(tmp,JSON.stringify(local),{flag:'wx',mode:0o600});renameSync(tmp,localPath);
+ const consume=createPermitConsumer(),deadline=performance.now()+4*60_000;
+ for(;;){
+  assert.ok(performance.now()<deadline,'trusted gate49 permit did not arrive before deadline');
+  const permit=readJson(permitPath);
+  if(permit){
+   const joined=consume({plan,local,permit,publicKey:env.QA_GATE49_PUBLIC_KEY});
+   assertFinalInventory(cwd,plan);assert.deepEqual(normalizedBuild(cwd,plan.bindings.candidate),local.build);
+   return joined;
+  }
+  await sleep(Math.min(250,Math.max(1,deadline-performance.now())));
+ }
+}
