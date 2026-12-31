@@ -1,1 +1,5 @@
-{"operation":"release","candidate":"cc8e6bf1432c3adb830ea48320cb085899fe10fd","confirmation":"qa-only"}
+{
+  "operation": "release",
+  "candidate": "e972a7c6e93b4d8cff6cc2b83a2729f9983801a2",
+  "confirmation": "qa-only"
+}
