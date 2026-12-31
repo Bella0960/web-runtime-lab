@@ -42,3 +42,9 @@ test('exact image-provider fixture retry accepts matching original counts and re
  const count=structuredClone(r);count.rows[i].final.tests++;count.rows[i].final.passed++;assert.throws(()=>validateReceipt(p,count,part));
  const skip=structuredClone(r);skip.rows[i].first.skipped=1;assert.throws(()=>validateReceipt(p,skip,part));
 });
+
+test('writer retry must contain both original browser cases',()=>{
+ const more=[...files,'tests/chat-file-writer.browser.test.mjs'],p=makePlan({bindings,tracked:more,discovered:more,history});const part=p.parts.find(s=>s.files.includes('tests/chat-file-writer.browser.test.mjs')).id,r=receipt(p,part),i=r.rows.findIndex(x=>x.id===fileId('tests/chat-file-writer.browser.test.mjs'));
+ const row=r.rows[i];row.retry=true;row.first={...row.first,tests:2,passed:1,failed:1,topLevel:2};row.final={...row.final,tests:2,passed:2,failed:0,topLevel:2};assert.doesNotThrow(()=>validateReceipt(p,r,part));
+ const bad=structuredClone(r);bad.rows[i].final={...bad.rows[i].final,tests:1,passed:1,topLevel:1};assert.throws(()=>validateReceipt(p,bad,part));
+});
