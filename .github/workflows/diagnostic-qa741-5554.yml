@@ -1,0 +1,63 @@
+name: Isolated stage 49 file diagnosis
+on:
+  push:
+    branches: [diagnostic/qa741-file-5554-0101]
+permissions:
+  contents: read
+jobs:
+  narrow:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Pin exact candidate
+        env:
+          SOURCE_REPOSITORY: ${{ secrets.CANDIDATE_REPOSITORY }}
+        run: |
+          set -euo pipefail
+          git clone --quiet --no-checkout "https://github.com/$SOURCE_REPOSITORY.git" candidate
+          git -C candidate fetch --quiet --no-tags origin 0489c1f90c21c454b2b361e792d2d49dfd8e63c1
+          git -C candidate checkout --quiet --detach FETCH_HEAD
+          test "$(git -C candidate rev-parse HEAD)" = 0489c1f90c21c454b2b361e792d2d49dfd8e63c1
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: qa-browser-bin-v1-ubuntu24-x64-playwright-1.64.1
+      - name: Prepare and run exact file without deployment credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          log=$(mktemp)
+          trap 'rm -f "$log"' EXIT
+          stage() {
+            label="$1"; shift
+            if ! env -i PATH="$PATH" HOME="$HOME" CI=true TMPDIR="$RUNNER_TEMP" "$@" >>"$log" 2>&1; then
+              echo "NARROW_PREP_FAILED $label"
+              grep -E '^QA_WEBKIT_PROVISION:(dependencies|browser):[0-9]+:(success|timeout|spawn-error|nonzero-exit|budget|package-state):[0-9]+$' "$log" || true
+              exit 1
+            fi
+          }
+          stage deps npm ci --no-audit --no-fund
+          stage build npm run build
+          stage chromium npx playwright install --with-deps chromium
+          stage webkit node scripts/qa-install-webkit.mjs
+          file=''
+          while IFS= read -r f; do
+            hash=$(printf '%s' "$f" | sha256sum)
+            if [[ "$hash" == 5554e345d420784f* ]]; then test -z "$file"; file="$f"; fi
+          done < <(git ls-files tests)
+          test -n "$file"
+          status=0
+          env -i PATH="$PATH" HOME="$HOME" CI=true TMPDIR="$RUNNER_TEMP" node --test "$file" >"$log" 2>&1 || status=$?
+          node - "$log" "$file" <<'NODE'
+          const fs=require('node:fs');const path=require('node:path');const t=fs.readFileSync(process.argv[2],'utf8');const base=path.basename(process.argv[3]).replace('.test.mjs','.mjs');
+          for(const l of t.split('\n')) {
+            if (/^(?:not )?ok \d+ - (?:Chromium|WebKit) (?:local|delegated) Workerd$/.test(l)||/^# (?:tests|pass|fail|skipped|cancelled) \d+$/.test(l))console.log(l);
+            for(const m of l.matchAll(/(TimeoutError|AssertionError|ERR_ASSERTION|ERR_TEST_FAILURE)/g))console.log('NARROW_ERROR:'+m[1]);
+            const loc=l.match(/(?:runtime\.mjs|runtime\.test\.mjs):(\d+):(\d+)/);if(loc&&l.includes(base.replace('.mjs','')))console.log('NARROW_LOCATION:'+loc[1]+':'+loc[2]);
+          }
+          NODE
+          exit "$status"
