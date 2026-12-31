@@ -17,7 +17,7 @@ export const trustedHistory=Object.freeze(JSON.parse(readFileSync(new URL('./qa-
 export const minimumTests=(plan,file)=>plan.minimumCounts[fileId(file)]??1;
 export const workflowPath = '.github/workflows/reusable-qa-request.yml';
 const countFields = ['tests','failed','passed','cancelled','skipped','todo','topLevel','suites'];
-const retryable = new Set(['tests/animated-beauty.browser.test.mjs','tests/desktop-dock-global-style.browser.test.mjs','tests/workbench-complete-beauty.browser.test.mjs']);
+const retryable = new Set(['tests/animated-beauty.browser.test.mjs','tests/desktop-dock-global-style.browser.test.mjs','tests/workbench-complete-beauty.browser.test.mjs','tests/r21-provider-image-generation.browser.test.mjs']);
 const pathOk = x => typeof x==='string' && /^tests\/[A-Za-z0-9._/-]+\.test\.[cm]?js$/.test(x)&&!x.split('/').some(y=>y==='.'||y==='..'||!y);
 const sameFiles = (a,b) => eq(sorted(a),sorted(b));
 

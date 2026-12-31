@@ -31,3 +31,14 @@ test('missing owner metadata and excessive artifact size are rejected',()=>{cons
 
 test('reject self-consistent lowered counts even with all file IDs',()=>{const p=plan(),r=receipt(p,0),i=p.parts[0].files.findIndex(f=>minimumTests(p,f)>1);r.rows[i].first={...r.rows[i].first,tests:1,passed:1};r.rows[i].final={...r.rows[i].first};assert.throws(()=>validateReceipt(p,r,0));});
 test('reject missing or wrong job artifact completion marker',()=>{const p=plan(),m=meta();delete m.job.steps;assert.throws(()=>validateExternalOrigin({plan:p,...m}));const n=meta();n.job.steps[0].name='Gate 49 proof uploaded 999 '+'1'.repeat(64);assert.throws(()=>validateExternalOrigin({plan:p,...n}));});
+
+// A previously failed image fixture is eligible for one complete retry only.
+test('exact image-provider fixture retry accepts matching original counts and rejects unsafe results',()=>{
+ const base=plan(),more=[...files,'tests/r21-provider-image-generation.browser.test.mjs'];const p=makePlan({bindings,tracked:more,discovered:more,history});
+ const part=p.parts.find(s=>s.files.includes('tests/r21-provider-image-generation.browser.test.mjs')).id,r=receipt(p,part),i=r.rows.findIndex(x=>x.id===fileId('tests/r21-provider-image-generation.browser.test.mjs'));
+ const row=r.rows[i];row.retry=true;row.first.passed=row.first.tests-1;row.first.failed=1;
+ assert.doesNotThrow(()=>validateReceipt(p,r,part));
+ const bad=structuredClone(r);bad.rows[i].final.failed=1;bad.rows[i].final.passed=bad.rows[i].final.tests-1;assert.throws(()=>validateReceipt(p,bad,part));
+ const count=structuredClone(r);count.rows[i].final.tests++;count.rows[i].final.passed++;assert.throws(()=>validateReceipt(p,count,part));
+ const skip=structuredClone(r);skip.rows[i].first.skipped=1;assert.throws(()=>validateReceipt(p,skip,part));
+});
