@@ -1,4 +1,4 @@
-name: 726 single failed file evidence only
+name: 726 UTF-8 locale regression evidence only
 on:
   push:
     branches: [qa/726-external-failure-evidence]
@@ -21,7 +21,7 @@ jobs:
       - name: Fetch exact read-only candidate
         env:
           SOURCE_REPOSITORY: ${{ secrets.CANDIDATE_REPOSITORY }}
-          EXPECTED_CANDIDATE: 1db5d62a5fd22a39ac6866db1c4c56cfc5617bbb
+          EXPECTED_CANDIDATE: ca708151502643d4a30b229aa8492518288a65e3
         shell: bash
         run: |
           set -euo pipefail
@@ -70,6 +70,7 @@ jobs:
           const tmp=mkdtempSync(join(process.env.RUNNER_TEMP,'file-writer-diag-'));
           const env={};
           for(const k of ['PATH','HOME','USER','LOGNAME','LANG','LC_ALL','TZ','CI','GITHUB_ACTIONS','GITHUB_RUN_ID','GITHUB_RUN_ATTEMPT','GITHUB_SHA','RUNNER_TEMP','TMPDIR','PLAYWRIGHT_BROWSERS_PATH','PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD','NODE_EXTRA_CA_CERTS'])if(typeof process.env[k]==='string')env[k]=process.env[k];
+          env.LANG='C';env.LC_ALL='C';
           try {
             const log=join(tmp,'output'),fd=openSync(log,'wx',0o600);
             let r;try{r=spawnSync(process.execPath,['--test','--test-concurrency=1','tests/chat-file-writer.browser.test.mjs'],{cwd:'candidate',env,stdio:['ignore',fd,fd],timeout:260000});}finally{closeSync(fd);}
