@@ -1,0 +1,82 @@
+name: 727 single image-provider failure evidence
+on:
+  push:
+    branches: [qa/727-image-failure-evidence]
+permissions:
+  contents: read
+jobs:
+  inspect-failed-partition:
+    if: github.ref == 'refs/heads/qa/727-image-failure-evidence' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Public content guard
+        run: node scripts/public-content-check.mjs
+      - name: Fetch exact read-only candidate
+        env:
+          SOURCE_REPOSITORY: ${{ secrets.CANDIDATE_REPOSITORY }}
+          EXPECTED_CANDIDATE: c24fd267188d2be7a12e47322fd0d283c4b046a1
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$SOURCE_REPOSITORY"
+          git clone --quiet --no-checkout "https://github.com/$SOURCE_REPOSITORY.git" candidate
+          git -C candidate fetch --quiet --no-tags origin "$EXPECTED_CANDIDATE"
+          git -C candidate checkout --quiet --detach FETCH_HEAD
+          test "$(git -C candidate rev-parse HEAD)" = "$EXPECTED_CANDIDATE"
+      - name: Select exact reviewed browser cache
+        id: pin
+        run: node scripts/qa-browser-cache.mjs select candidate/package-lock.json
+      - name: Restore approved browser cache
+        if: steps.pin.outputs.enabled == 'true'
+        id: browser
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: qa-browser-bin-v1-ubuntu24-x64-playwright-1.64.1
+      - name: Prepare pinned browser binaries if missing
+        if: steps.pin.outputs.enabled == 'true' && steps.browser.outputs.cache-hit != 'true'
+        run: node scripts/qa-browser-cache.mjs install
+      - name: Prepare isolated build and Chromium
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          log=$(mktemp)
+          trap 'rm -f "$log"' EXIT
+          stage() {
+            label="$1"; shift
+            if ! env -i PATH="$PATH" HOME="$HOME" CI=true TMPDIR="$RUNNER_TEMP" "$@" >>"$log" 2>&1; then
+              echo "FORMAL_EXTERNAL_PREP_FAILED $label"; exit 1
+            fi
+          }
+          stage deps npm ci --no-audit --no-fund
+          stage build npm run build
+          stage chromium npx playwright install --with-deps chromium
+      - name: Reproduce exact failed image-provider test (synthetic fixture only)
+        shell: bash
+        run: |
+          node --input-type=module <<'JS'
+          import {spawnSync} from 'node:child_process';
+          import {readFileSync,mkdtempSync,rmSync,openSync,closeSync} from 'node:fs';
+          import {join} from 'node:path';
+          const tmp=mkdtempSync(join(process.env.RUNNER_TEMP,'image-fixture-diag-'));
+          const env={};
+          for(const k of ['PATH','HOME','USER','LOGNAME','LANG','LC_ALL','TZ','CI','GITHUB_ACTIONS','GITHUB_RUN_ID','GITHUB_RUN_ATTEMPT','GITHUB_SHA','RUNNER_TEMP','TMPDIR','PLAYWRIGHT_BROWSERS_PATH','PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD','NODE_EXTRA_CA_CERTS'])if(typeof process.env[k]==='string')env[k]=process.env[k];
+          try {
+            const log=join(tmp,'output'),fd=openSync(log,'wx',0o600);
+            let r;const time=performance.now();try{r=spawnSync(process.execPath,['--test','--test-concurrency=1','tests/r21-provider-image-generation.browser.test.mjs'],{cwd:'candidate',env,stdio:['ignore',fd,fd],timeout:130000});}finally{closeSync(fd);}
+            const raw=readFileSync(log,'utf8');
+            const lines=[...raw.matchAll(/r21-provider-image-generation\.browser\.test\.mjs:(\d+):(\d+)/g)].map(m=>m[1]+':'+m[2]);
+            const codes=[...new Set([...raw.matchAll(/\b(?:ERR_TEST_FAILURE|ERR_ASSERTION|TimeoutError|AssertionError|testTimeoutFailure|test timed out|testCodeFailure|Image paint failed)\b/g)].map(m=>m[0]))];
+            const operations=[...new Set([...raw.matchAll(/\b(?:locator\.tap|locator\.click|locator\.waitFor|page\.waitForFunction|page\.waitForURL|page\.goto|locator\.scrollIntoViewIfNeeded|Image paint failed: (?:png-send|png-reload|jpeg-send|png-scroll|jpeg-scroll|png-no-frame))\b/g)].map(m=>m[0]))];
+            console.log('IMAGE_FIXTURE_DIAG:'+JSON.stringify({result:r.status===0?'pass':'fail',ms:Math.round(performance.now()-time),lines:[...new Set(lines)],codes,operations}));
+            if(r.status!==0)process.exitCode=1;
+          }finally{rmSync(tmp,{recursive:true,force:true});}
+          JS
