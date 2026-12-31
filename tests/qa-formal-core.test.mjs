@@ -107,5 +107,21 @@ test('workflow formal split only on selected release; original final step and cr
  assert.doesNotMatch(validation,/CLOUDFLARE|DEPLOY_TOKEN/);
  const final=yaml.split('      - name: Automatically select scope, validate and publish QA once')[1].split('      - name: Write public scheduled publication receipt')[0];
  assert.match(final,/id: publish/);assert.match(final,/node scripts\/qa-formal-core.mjs publish/);assert.match(final,/node scripts\/run-candidate.mjs release/);
- assert.equal(JSON.parse(readFileSync(new URL('../.github/qa-formal-core-pilot.json',import.meta.url),'utf8')).enabled,false);
+ const actual=JSON.parse(readFileSync(new URL('../.github/qa-formal-core-pilot.json',import.meta.url),'utf8'));
+ assert.deepEqual(Object.keys(actual).sort(),['adapterSha256','baseline','candidate','enabled','version']);
+ assert.equal(actual.version,1);
+ assert.equal(typeof actual.enabled,'boolean');
+ if (!actual.enabled) {
+  assert.deepEqual(actual,{version:1,enabled:false,candidate:null,baseline:null,adapterSha256:null});
+ } else {
+  const request=JSON.parse(readFileSync(new URL('../.github/qa-release-request.json',import.meta.url),'utf8'));
+  assert.deepEqual(request,{operation:'release',candidate:actual.candidate,confirmation:'qa-only'});
+  assert.match(actual.candidate,/^[a-f0-9]{40}$/);
+  assert.match(actual.baseline,/^[a-f0-9]{40}$/);
+  assert.notEqual(actual.candidate,actual.baseline);
+  assert.match(actual.adapterSha256,/^[a-f0-9]{64}$/);
+  assert.deepEqual(selectPilot(actual,{operation:'release',candidate:request.candidate,baseline:actual.baseline,event:'push'}),{candidate:actual.candidate,baseline:actual.baseline,adapterSha256:actual.adapterSha256});
+  assert.equal(selectPilot(actual,{operation:'verify',candidate:request.candidate}),null);
+  assert.equal(selectPilot(actual,{operation:'release',candidate:actual.baseline}),null);
+ }
 });
