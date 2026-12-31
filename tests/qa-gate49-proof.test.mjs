@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {makePlan,minimumTests,checkedInventory,fileId,validateReceipt,validateExternalOrigin,reconcile,workflowPath,possibleNodeTest} from '../scripts/qa-gate49-proof.mjs';
+import {makePlan,minimumTests,checkedInventory,fileId,validateReceipt,validateExternalOrigin,reconcile,workflowPath,possibleNodeTest,trustedHistory} from '../scripts/qa-gate49-proof.mjs';
 import {history,files} from './qa-gate49-fixture.mjs';
 const bindings={candidate:'a'.repeat(40),baseline:'b'.repeat(40),controller:'c'.repeat(40),lock:'d'.repeat(64),runId:11,attempt:1,workflowId:22,workflow:workflowPath,repository:'owner/repo',node:'v22.22.0',platform:'linux',arch:'x64'};
 function plan(){return makePlan({bindings,tracked:files,discovered:files,history});}
@@ -50,8 +50,11 @@ test('writer retry must contain both original browser cases',()=>{
 });
 
 test('font library must reexecute both historical browser cases; persistent failure and skips reject',()=>{
- const target='tests/chat-global-font-library.browser.test.mjs',more=files.includes(target)?files:[...files,target];
- const p=makePlan({bindings,tracked:more,discovered:more,history}),part=p.parts.find(s=>s.files.includes(target)).id,r=receipt(p,part),i=r.rows.findIndex(x=>x.id===fileId(target));
+ const target='tests/chat-global-font-library.browser.test.mjs',original=trustedHistory.parts.flatMap(s=>s.files),slot=original.findIndex(row=>row.id===fileId(target));
+ assert.ok(slot>=0);assert.equal(original[slot].tests,2);
+ const more=[...files],fontHistory=structuredClone(history);more[slot]=target;
+ fontHistory.parts.flatMap(s=>s.files)[slot].id=fileId(target);
+ const p=makePlan({bindings,tracked:more,discovered:more,history:fontHistory}),part=p.parts.find(s=>s.files.includes(target)).id,r=receipt(p,part),i=r.rows.findIndex(x=>x.id===fileId(target));
  assert.equal(minimumTests(p,target),2);
  const row=r.rows[i];row.retry=true;row.first={...row.first,tests:2,passed:1,failed:1,topLevel:2};row.final={...row.final,tests:2,passed:2,failed:0,topLevel:2};assert.doesNotThrow(()=>validateReceipt(p,r,part));
  const partial=structuredClone(r);partial.rows[i].final={...partial.rows[i].final,tests:1,passed:1,topLevel:1};assert.throws(()=>validateReceipt(p,partial,part));
