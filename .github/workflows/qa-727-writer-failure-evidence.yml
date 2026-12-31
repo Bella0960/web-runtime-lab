@@ -1,0 +1,84 @@
+name: 727 exact chat file-download failure evidence
+on:
+  push:
+    branches: [qa/727-writer-failure-evidence]
+permissions:
+  contents: read
+jobs:
+  inspect-failed-partition:
+    if: github.ref == 'refs/heads/qa/727-writer-failure-evidence' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Public content guard
+        run: node scripts/public-content-check.mjs
+      - name: Fetch exact read-only candidate
+        env:
+          SOURCE_REPOSITORY: ${{ secrets.CANDIDATE_REPOSITORY }}
+          EXPECTED_CANDIDATE: f105003ca929d40fd89dfa15defe05ab8fdc9ee7
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$SOURCE_REPOSITORY"
+          git clone --quiet --no-checkout "https://github.com/$SOURCE_REPOSITORY.git" candidate
+          git -C candidate fetch --quiet --no-tags origin "$EXPECTED_CANDIDATE"
+          git -C candidate checkout --quiet --detach FETCH_HEAD
+          test "$(git -C candidate rev-parse HEAD)" = "$EXPECTED_CANDIDATE"
+      - name: Select exact reviewed browser cache
+        id: pin
+        run: node scripts/qa-browser-cache.mjs select candidate/package-lock.json
+      - name: Restore approved browser cache
+        if: steps.pin.outputs.enabled == 'true'
+        id: browser
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: qa-browser-bin-v1-ubuntu24-x64-playwright-1.64.1
+      - name: Prepare pinned browser binaries if missing
+        if: steps.pin.outputs.enabled == 'true' && steps.browser.outputs.cache-hit != 'true'
+        run: node scripts/qa-browser-cache.mjs install
+      - name: Prepare isolated build and both engines
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          log=$(mktemp)
+          trap 'rm -f "$log"' EXIT
+          stage() {
+            label="$1"; shift
+            if ! env -i PATH="$PATH" HOME="$HOME" CI=true TMPDIR="$RUNNER_TEMP" "$@" >>"$log" 2>&1; then
+              echo "FORMAL_EXTERNAL_PREP_FAILED $label"; exit 1
+            fi
+          }
+          stage deps npm ci --no-audit --no-fund
+          stage build npm run build
+          stage chromium npx playwright install --with-deps chromium
+          stage webkit node scripts/qa-install-webkit.mjs
+      - name: Reproduce the single failed file with both engines
+        shell: bash
+        run: |
+          node --input-type=module <<'JS'
+          import {spawnSync} from 'node:child_process';
+          import {readFileSync,mkdtempSync,rmSync,openSync,closeSync} from 'node:fs';
+          import {join} from 'node:path';
+          const tmp=mkdtempSync(join(process.env.RUNNER_TEMP,'file-writer-diag-'));
+          const env={};
+          for(const k of ['PATH','HOME','USER','LOGNAME','LANG','LC_ALL','TZ','CI','GITHUB_ACTIONS','GITHUB_RUN_ID','GITHUB_RUN_ATTEMPT','GITHUB_SHA','RUNNER_TEMP','TMPDIR','PLAYWRIGHT_BROWSERS_PATH','PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD','NODE_EXTRA_CA_CERTS'])if(typeof process.env[k]==='string')env[k]=process.env[k];
+          try {
+            const log=join(tmp,'output'),fd=openSync(log,'wx',0o600);
+            let r;try{r=spawnSync(process.execPath,['--test','--test-concurrency=1','tests/chat-file-writer.browser.test.mjs'],{cwd:'candidate',env,stdio:['ignore',fd,fd],timeout:260000});}finally{closeSync(fd);}
+            const raw=readFileSync(log,'utf8');
+            const stages=new Set(['context','role-open','role-create','role-first-download','role-reload','role-restored-download','group-open','group-create','group-first-download','group-reload','group-restored-download','group-archive','group-legacy-download','final-assertions','process']);
+            for(const m of raw.matchAll(/UTF-8 writer (chromium|webkit) failed at ([a-z-]{1,40}) \(inner line ([0-9]{1,6}|unknown)\)/g)){
+              console.log('FILE_WRITER_DIAG:'+m[1]+':'+(stages.has(m[2])?m[2]:'unknown')+':'+m[3]);
+            }
+            if(r.status===0)console.log('FILE_WRITER_DIAG:both-engine-pass');
+            else{console.log('FILE_WRITER_DIAG:failed');process.exitCode=1;}
+          }finally{rmSync(tmp,{recursive:true,force:true});}
+          JS
