@@ -1,0 +1,41 @@
+name: QA origin and login read-only diagnosis
+on:
+  push:
+    branches: [diagnostic/qa742-origin-0101]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Read exact original HTTP guard functions
+        env:
+          SOURCE_REPOSITORY: ${{ secrets.CANDIDATE_REPOSITORY }}
+        run: |
+          set -euo pipefail
+          git clone --quiet --no-checkout "https://github.com/$SOURCE_REPOSITORY.git" candidate
+          git -C candidate fetch --quiet --no-tags origin 489e7cea3c63ac69888e6c5351885b9f4628c940
+          test "$(git -C candidate rev-parse FETCH_HEAD)" = 489e7cea3c63ac69888e6c5351885b9f4628c940
+          git -C candidate show FETCH_HEAD:scripts/qa-direct-release.mjs > "$RUNNER_TEMP/guard-source.mjs"
+      - name: Run unchanged original read-only login and exact origin checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module - "$RUNNER_TEMP/guard-source.mjs" <<'NODE'
+          import fs from 'node:fs';
+          const src=fs.readFileSync(process.argv[2],'utf8');
+          const take=(a,b)=>{const i=src.indexOf('async function '+a+'('),j=src.indexOf('\n'+b,i);if(i<0||j<=i)throw Error('missing exact functions');return src.slice(i,j);};
+          const code="import assert from 'node:assert/strict';\n"+take('readOnlyFetch','async function cloudflare')+'\n'+take('verifyOwnerQaOrigin','function secretNames')+'\n'+take('qaHttpSmoke','function verifiedAccountCounts')+"\nexport {qaHttpSmoke,verifyOwnerQaOrigin};";
+          const guards=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
+          const fixed=[['origin-status',/owner QA domain did not serve/],['origin-sha',/serving a different QA build/],['status',/status endpoint/],['identity',/QA account mode|isolated identity core|QA core is not reachable|QA identity initialization|QA bootstrap status|QA login readiness|QA one-time setup/],['login-html',/login document|login form missing|login form is missing/],['login-js',/login HTML is still referencing|password warning JavaScript|login JavaScript/],['login-css',/stylesheet|password warning style/],['setup',/founder setup|QA setup cannot accept/],['network',/fetch failed|TimeoutError|AbortError|ECONNRESET|ETIMEDOUT/]];
+          let failed=false;
+          for(const [label,call] of [['login',()=>guards.qaHttpSmoke(true)],['origin',()=>guards.verifyOwnerQaOrigin('489e7cea3c63ac69888e6c5351885b9f4628c940')]]) {
+            try {await call();console.log('QA_HTTP_DIAG_PASS:'+label);}
+            catch(e){failed=true;console.log('QA_HTTP_DIAG_FAIL:'+label+':'+(fixed.find(([,r])=>r.test(String(e?.message)+' '+String(e?.name)))?.[0]||'unclassified'));}
+          }
+          process.exitCode=failed?1:0;
+          NODE
