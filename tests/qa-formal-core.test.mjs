@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {EventEmitter} from 'node:events';
-import {selectPilot,selectExternalReuse,assertFinalInventory,validationGuard,safeValidationEnv,credentialedAdapterEnv,deploymentFingerprint,normalizedBuild,completeGates,makeValidationRecord,requireValidationRecord,summarizeLocalShardDiagnostics} from '../scripts/qa-formal-core.mjs';
+import {selectPilot,selectExternalReuse,assertFinalInventory,validationGuard,safeValidationEnv,credentialedAdapterEnv,deploymentFingerprint,normalizedBuild,completeGates,makeValidationRecord,requireValidationRecord,summarizeLocalShardDiagnostics,assertSharedProofParity} from '../scripts/qa-formal-core.mjs';
 import {makePlan,workflowPath,fileId} from '../scripts/qa-gate49-proof.mjs';
 const candidate='a'.repeat(40),baseline='b'.repeat(40),policy={version:1,enabled:true,candidate,baseline,adapterSha256:'c'.repeat(64)};
 import {history,files} from './qa-gate49-fixture.mjs';
@@ -144,4 +144,16 @@ test('local sealed shard diagnostic forwards only bounded known hashes and fixed
  for(const bad of [{...valid,part:1},{...valid,exit:'private-text'},{...valid,completed:3},{...valid,selected:99},{...valid,issues:[{id:'a'.repeat(16),reason:'test-failed'}]},{...valid,issues:[{id,reason:'private-text'}]}])assert.deepEqual(summarizeLocalShardDiagnostics(mark(bad),tracked),[]);
  assert.deepEqual(summarizeLocalShardDiagnostics('FORMAL_SHARD_DIAGNOSTIC:{broken',tracked),[]);
  assert.equal(summarizeLocalShardDiagnostics(Array(6).fill(mark(valid)).join('\n'),tracked).length,4);
+});
+
+test('shared proof implementation must match on both sides before validation',t=>{
+ const d=mkdtempSync(join(tmpdir(),'shared-proof-parity-'));t.after(()=>rmSync(d,{recursive:true,force:true}));
+ const a=join(d,'candidate'),b=join(d,'control');for(const r of [a,b])mkdirSync(join(r,'scripts'),{recursive:true});
+ const names=['qa-gate49-baseline.json','qa-gate49-fs.mjs','qa-gate49-permit.mjs','qa-gate49-product-local.mjs','qa-gate49-proof.mjs'];
+ for(const name of names)for(const r of [a,b])writeFileSync(join(r,'scripts',name),name);
+ assert.doesNotThrow(()=>assertSharedProofParity(a,b));
+ for(const name of ['qa-gate49-product-local.mjs','qa-gate49-proof.mjs']){
+  const p=join(a,'scripts',name);writeFileSync(p,'old version');assert.throws(()=>assertSharedProofParity(a,b),/shared proof version mismatch/);writeFileSync(p,name);
+ }
+ rmSync(join(a,'scripts',names[0]));assert.throws(()=>assertSharedProofParity(a,b));
 });

@@ -75,11 +75,18 @@ export function validationGuard({maxMs,now=()=>performance.now(),signals=process
   stop();
  }};
 }
+// These modules execute in both the product and trusted controller. Reject
+// version drift before running the candidate, never fall back to older copies.
+const sharedProofModules=['scripts/qa-gate49-baseline.json','scripts/qa-gate49-fs.mjs','scripts/qa-gate49-permit.mjs','scripts/qa-gate49-product-local.mjs','scripts/qa-gate49-proof.mjs'];
+export function assertSharedProofParity(cwd,control=root){
+ for(const file of sharedProofModules)assert.equal(hash(regular(cwd,file)),hash(regular(control,file)),'shared proof version mismatch: '+file);
+}
 function stateOf(cwd,pilot){
  assert.equal(git(cwd,'rev-parse','HEAD'),pilot.candidate);
  assert.equal(git(cwd,'status','--porcelain'),'');
  const adapter='scripts/qa-formal-core-adapter.mjs';
  assert.equal(hash(regular(cwd,adapter)),pilot.adapterSha256);
+ assertSharedProofParity(cwd);
  const script=regular(cwd,'scripts/qa-direct-release.mjs').toString('utf8');
  const target=assertApprovedQaTarget(script,regular(cwd,'wrangler.qa.jsonc').toString('utf8'));
  const confirmation=script.match(/assert\.equal\(process\.env\.([A-Z_][A-Z0-9_]*),\s*QA,/);
