@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { assertApprovedQaTarget } from '../scripts/qa-target-guard.mjs';
 
 const releaseScript = "const QA = 'neutral-preview';\nconst qaOnly = process.argv.includes('--qa-only');\n" +
-  "run('npx', ['--yes', 'wrangler@4', 'deploy', '--config', 'wrangler.qa.jsonc']);";
+  "run('npx', ['--yes', 'wrangler@4', 'deploy', '--config', 'wrangler.qa.jsonc'], false, { keepDeployCredentials: true });";
 
 test('unknown QA worker identity must fail closed', () => {
   const config = { name: 'neutral-preview', workers_dev: true, preview_urls: false };
@@ -51,4 +51,11 @@ test('public deployment code is pinned to a hashed target without literal identi
   assert.match(src, /createHash\('sha256'\)/);
   assert.match(src, /Unexpected production routing configuration/);
   assert.match(src, /QA-only release contract changed/);
+});
+
+test('guard requires the current upload call form with deploy credentials kept', () => {
+  const src = readFileSync(new URL('../scripts/qa-target-guard.mjs', import.meta.url), 'utf8');
+  assert.ok(src.includes("run('npx', ['--yes', 'wrangler@4', 'deploy', '--config', 'wrangler.qa.jsonc'], false, { keepDeployCredentials: true })"));
+  assert.ok(!src.includes("run('npx', ['--yes', 'wrangler@4', 'deploy', '--config', 'wrangler.qa.jsonc'])"));
+  assert.ok(releaseScript.includes('keepDeployCredentials: true'));
 });
