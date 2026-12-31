@@ -41,7 +41,7 @@ export function decodeProofArchive(bytes) {
     return JSON.parse(data.stdout);
   }finally{rmSync(dir,{recursive:true,force:true});}
 }
-export async function readExternalProof({plan,token,fetchImpl=fetch,signal}){
+export async function readExternalProof({plan,token,fetchImpl=fetch,signal,requireCompleted=false}){
   checkPlan(plan);assert.ok(typeof token==='string'&&token.length>0);
   const b=plan.bindings;
   const base='https://api.github.com/repos/'+b.repository;
@@ -56,6 +56,7 @@ export async function readExternalProof({plan,token,fetchImpl=fetch,signal}){
     return JSON.parse((await readBounded(res,maxJson)).toString('utf8'));
   };
   const run=await json('/actions/runs/'+b.runId);
+  if(requireCompleted)assert.equal(run.status,'completed','prior proof run still active');
   // Reject old/foreign/stale workflow metadata before polling jobs.
   assert.equal(run.id,b.runId);assert.equal(run.run_attempt,b.attempt);
   assert.equal(run.workflow_id,b.workflowId);assert.equal(run.head_sha,b.controller);
@@ -95,4 +96,29 @@ export async function readExternalProof({plan,token,fetchImpl=fetch,signal}){
   const receipt=decodeProofArchive(bytes);
   validateReceipt(plan,receipt,1);
   return {status:'verified',origin,receipt};
+}
+
+// Reuse only a fully verified earlier *external* partition of the identical
+// candidate, baseline, inventory, runtime and lock. Original origin is verified
+// against its own run binding before rebinding to the new one-use permit.
+export function priorExternalPlan(plan,pin){
+  checkPlan(plan);
+  assert.equal(pin.candidate,plan.bindings.candidate);assert.equal(pin.baseline,plan.bindings.baseline);
+  assert.match(pin.priorController,/^[0-9a-f]{40}$/);
+  for(const key of ['priorRunId','priorAttempt','artifactId','jobId']) assert.ok(Number.isSafeInteger(pin[key])&&pin[key]>0);
+  assert.match(pin.archiveSha256,/^[0-9a-f]{64}$/);
+  assert.notEqual(pin.priorRunId,plan.bindings.runId);
+  const {digest:ignored,...body}=plan;
+  const old={...body,bindings:{...body.bindings,controller:pin.priorController,runId:pin.priorRunId,attempt:pin.priorAttempt}};
+  const prior={...old,digest:sha256(JSON.stringify(old))};checkPlan(prior);return prior;
+}
+export async function readReusedExternalProof({plan,pin,token,fetchImpl=fetch,signal}){
+  const prior=priorExternalPlan(plan,pin);
+  const old=await readExternalProof({plan:prior,token,fetchImpl,signal,requireCompleted:true});
+  assert.equal(old.status,'verified','pinned external proof must already be complete');
+  assert.deepEqual(old.origin,{jobId:pin.jobId,artifactId:pin.artifactId,archiveSha256:pin.archiveSha256});
+  // No test result fields, counts, normalized build or elapsed time are altered.
+  const receipt={...old.receipt,bindings:plan.bindings,planDigest:plan.digest};
+  validateReceipt(plan,receipt,1);
+  return {status:'verified',origin:old.origin,receipt};
 }

@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {EventEmitter} from 'node:events';
-import {selectPilot,assertFinalInventory,validationGuard,safeValidationEnv,credentialedAdapterEnv,deploymentFingerprint,normalizedBuild,completeGates,makeValidationRecord,requireValidationRecord} from '../scripts/qa-formal-core.mjs';
+import {selectPilot,selectExternalReuse,assertFinalInventory,validationGuard,safeValidationEnv,credentialedAdapterEnv,deploymentFingerprint,normalizedBuild,completeGates,makeValidationRecord,requireValidationRecord} from '../scripts/qa-formal-core.mjs';
 import {makePlan,workflowPath} from '../scripts/qa-gate49-proof.mjs';
 const candidate='a'.repeat(40),baseline='b'.repeat(40),policy={version:1,enabled:true,candidate,baseline,adapterSha256:'c'.repeat(64)};
 import {history,files} from './qa-gate49-fixture.mjs';
@@ -124,4 +124,15 @@ test('workflow formal split only on selected release; original final step and cr
   assert.equal(selectPilot(actual,{operation:'verify',candidate:request.candidate}),null);
   assert.equal(selectPilot(actual,{operation:'release',candidate:actual.baseline}),null);
  }
+});
+
+test('external reuse is explicitly restricted to exact candidate baseline and unchanged proof code',()=>{
+ const cfg=JSON.parse(readFileSync(new URL('../.github/qa-formal-core-reuse.json',import.meta.url),'utf8'));
+ const matching={candidate:cfg.candidate,baseline:cfg.baseline};
+ assert.deepEqual(selectExternalReuse(cfg,matching,{hashObject:f=>cfg.contract[f]}),cfg);
+ assert.equal(selectExternalReuse(cfg,{...matching,candidate:'f'.repeat(40)}),null);
+ assert.throws(()=>selectExternalReuse(cfg,{...matching,baseline:'f'.repeat(40)},{hashObject:f=>cfg.contract[f]}));
+ assert.throws(()=>selectExternalReuse(cfg,matching,{hashObject:()=> 'f'.repeat(40)}));
+ const bad={...cfg,contract:{...cfg.contract,'unexpected.js':'a'.repeat(40)}};
+ assert.throws(()=>selectExternalReuse(bad,matching,{hashObject:f=>bad.contract[f]}));
 });

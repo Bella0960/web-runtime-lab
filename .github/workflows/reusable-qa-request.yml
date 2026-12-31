@@ -4,7 +4,7 @@ on:
     - cron: '13,28,43,58 * * * *'
   pull_request:
     branches: [main]
-    paths: ['.github/workflows/reusable-qa-request.yml', '.github/workflows/qa-live-regression.yml', 'scripts/qa-scope.mjs', 'scripts/qa-takeout-review.mjs', 'scripts/qa-guide-pair-review.mjs', 'scripts/qa-reviewed-surface-v4.mjs', 'scripts/qa-r21-surface-proof.mjs', 'tests/takeout-pilot-scope.test.mjs', 'tests/tutorial-pair-policy.test.mjs', 'tests/qa-reviewed-surface-v4.test.mjs', 'scripts/qa-regression-history.mjs', 'tests/reusable-qa-request.test.mjs', 'scripts/sealed-failure-summary.mjs', 'scripts/run-candidate.mjs', 'tests/sealed-failure-summary.test.mjs', 'scripts/qa-candidate-pull.mjs', 'tests/qa-candidate-pull.test.mjs', 'tests/qa-target-guard.test.mjs', '.github/qa-formal-core-pilot.json', 'scripts/qa-formal-core.mjs', 'scripts/qa-gate49-proof.mjs', 'scripts/qa-gate49-artifact.mjs', 'scripts/qa-gate49-bridge.mjs', 'scripts/qa-gate49-fs.mjs', 'scripts/qa-gate49-permit.mjs', 'scripts/qa-gate49-product-local.mjs', 'tests/qa-gate49-product-local.test.mjs', 'tests/qa-formal-core.test.mjs', 'tests/qa-gate49-proof.test.mjs', 'tests/qa-gate49-artifact.test.mjs', 'tests/qa-gate49-bridge.test.mjs', 'scripts/qa-gate49-baseline.json', 'tests/qa-gate49-fixture.mjs']
+    paths: ['.github/workflows/reusable-qa-request.yml', '.github/workflows/qa-live-regression.yml', 'scripts/qa-scope.mjs', 'scripts/qa-takeout-review.mjs', 'scripts/qa-guide-pair-review.mjs', 'scripts/qa-reviewed-surface-v4.mjs', 'scripts/qa-r21-surface-proof.mjs', 'tests/takeout-pilot-scope.test.mjs', 'tests/tutorial-pair-policy.test.mjs', 'tests/qa-reviewed-surface-v4.test.mjs', 'scripts/qa-regression-history.mjs', 'tests/reusable-qa-request.test.mjs', 'scripts/sealed-failure-summary.mjs', 'scripts/run-candidate.mjs', 'tests/sealed-failure-summary.test.mjs', 'scripts/qa-candidate-pull.mjs', 'tests/qa-candidate-pull.test.mjs', 'tests/qa-target-guard.test.mjs', '.github/qa-formal-core-pilot.json', '.github/qa-formal-core-reuse.json', 'scripts/qa-formal-core.mjs', 'scripts/qa-gate49-proof.mjs', 'scripts/qa-gate49-artifact.mjs', 'scripts/qa-gate49-bridge.mjs', 'scripts/qa-gate49-fs.mjs', 'scripts/qa-gate49-permit.mjs', 'scripts/qa-gate49-product-local.mjs', 'tests/qa-gate49-product-local.test.mjs', 'tests/qa-formal-core.test.mjs', 'tests/qa-gate49-proof.test.mjs', 'tests/qa-gate49-artifact.test.mjs', 'tests/qa-gate49-bridge.test.mjs', 'scripts/qa-gate49-baseline.json', 'tests/qa-gate49-fixture.mjs']
   workflow_dispatch:
     inputs:
       operation:
@@ -57,6 +57,7 @@ jobs:
       baseline: ${{ steps.pull.outputs.baseline }}
       source_run: ${{ steps.pull.outputs.source_run }}
       formal_core: ${{ steps.formal.outputs.enabled }}
+      reuse_external: ${{ steps.formal.outputs.reuse_external }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -122,6 +123,7 @@ jobs:
     if: >-
       ${{ !cancelled() && needs.preflight.result == 'success' &&
       needs.preflight.outputs.formal_core == 'true' &&
+      needs.preflight.outputs.reuse_external != 'true' &&
       needs.preflight.outputs.operation == 'release' &&
       github.ref == 'refs/heads/main' && github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&

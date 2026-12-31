@@ -14,7 +14,8 @@ import {runProofShard} from './qa-gate49-product-local.mjs';
 import {trackedFiles,actualFiles,regular,assertFinalInventory,normalizedBuild} from './qa-gate49-fs.mjs';
 export {assertFinalInventory,normalizedBuild} from './qa-gate49-fs.mjs';
 import {assertApprovedQaTarget} from './qa-target-guard.mjs';
-import {summarizeSealedFailure,summarizeSealedNodeFailures} from './sealed-failure-summary.mjs';
+import {summarizeSealedFailure,summarizeSealedNodeFailures,createSealedGateProgress,receiptStage} from './sealed-failure-summary.mjs';
+import {readReusedExternalProof} from './qa-gate49-artifact.mjs';
 
 const root=dirname(dirname(new URL(import.meta.url).pathname));
 const sha=x=>typeof x==='string'&&/^[0-9a-f]{40}$/.test(x);
@@ -122,6 +123,18 @@ function save(path,data,check=()=>{}){
 function takeRecord(path){const used=path+'.consumed';assert.ok(!existsSync(used));renameSync(path,used);return readJson(used);}
 const history=trustedHistory;
 const policy=()=>readJson(join(root,'.github/qa-formal-core-pilot.json'));
+const reuseFiles=["scripts/qa-gate49-proof.mjs","scripts/qa-gate49-product-local.mjs","scripts/qa-gate49-fs.mjs","scripts/qa-gate49-permit.mjs","scripts/qa-gate49-baseline.json","scripts/qa-browser-cache.mjs"];
+export function selectExternalReuse(config,pilot,{hashObject=(file)=>git(root,'hash-object',file)}={}){
+ if(!pilot||!config||config.enabled!==true||config.candidate!==pilot.candidate)return null;
+ assert.equal(config.version,1);assert.equal(config.baseline,pilot.baseline);
+ assert.ok(sha(config.priorController)&&hex(config.archiveSha256));
+ for(const k of ['priorRunId','priorAttempt','jobId','artifactId'])assert.ok(Number.isSafeInteger(config[k])&&config[k]>0);
+ assert.deepEqual(Object.keys(config.contract).sort(),[...reuseFiles].sort());
+ for(const f of reuseFiles){assert.ok(sha(config.contract[f]));assert.equal(hashObject(f),config.contract[f],'external validation contract changed');}
+ return config;
+}
+const reusePolicy=()=>readJson(join(root,'.github/qa-formal-core-reuse.json'));
+
 function planFor(cwd,pilot){
  return makePlan({bindings:{candidate:pilot.candidate,baseline:pilot.baseline,controller:process.env.GITHUB_SHA,lock:hash(regular(cwd,'package-lock.json')),runId:Number(process.env.GITHUB_RUN_ID),attempt:Number(process.env.GITHUB_RUN_ATTEMPT),workflowId:428897690,workflow:workflowPath,repository:process.env.GITHUB_REPOSITORY,node:process.version,platform:process.platform,arch:process.arch},tracked:trackedFiles(cwd),discovered:actualFiles(cwd),history});
 }
@@ -140,8 +153,11 @@ async function callAdapter(cwd,op,input,result,env,signal){
  const log=join(dirname(result),op+'.log');
  const {openSync,closeSync}=await import('node:fs');const fd=openSync(log,'wx',0o600);
  let child,killTimer,stop;
+ const observed=[],parseProgress=createSealedGateProgress();
+ const telemetry=op==='validate';
  try{
-  child=spawn(process.execPath,['--input-type=module','-e',code,join(cwd,'scripts/qa-formal-core-adapter.mjs'),op,input,result],{cwd,env,detached:true,stdio:['ignore',fd,fd]});
+  child=spawn(process.execPath,['--input-type=module','-e',code,join(cwd,'scripts/qa-formal-core-adapter.mjs'),op,input,result],{cwd,env:telemetry?{...env,SEALED_QA_GATE_FD:'3',QA_LEDGER_DIAGNOSTICS:'1'}:env,detached:true,stdio:telemetry?['ignore',fd,fd,'pipe']:['ignore',fd,fd]});
+  if(telemetry)child.stdio[3].on('data',chunk=>{for(const row of parseProgress(chunk)){observed.push(row);console.log('FORMAL_QA_GATE:'+row.number+'/'+row.total+':'+row.status+':'+row.elapsedMs+'ms');}});
   stop=()=>{try{process.kill(-child.pid,'SIGTERM');}catch{};if(!killTimer)killTimer=setTimeout(()=>{try{process.kill(-child.pid,'SIGKILL');}catch{}},2000);};
   signal?.addEventListener('abort',stop,{once:true});
   if(signal?.aborted)stop();
@@ -153,7 +169,8 @@ async function callAdapter(cwd,op,input,result,env,signal){
      const sealed=readFileSync(log,'utf8'),source=regular(cwd,'scripts/qa-direct-release.mjs').toString('utf8');
      const paths=trackedFiles(cwd).filter(p=>/^tests\/[A-Za-z0-9._-]+\.test\.(mjs|js)$/.test(p));
      const locations=summarizeSealedNodeFailures(sealed,paths.map(p=>p.slice(6))).map(x=>({id:fileId('tests/'+x.file),line:x.line,code:x.code}));
-     console.error('FORMAL_LOCAL_DIAGNOSTIC:'+JSON.stringify({stage:summarizeSealedFailure(source,sealed),locations}));
+     const internalLine=sealed.match(/qa-gate49-product-local\.mjs:([0-9]{1,5}):[0-9]{1,5}/);
+     console.error('FORMAL_LOCAL_DIAGNOSTIC:'+JSON.stringify({stage:receiptStage(observed,summarizeSealedFailure(source,sealed)),locations,localProofLine:internalLine?Number(internalLine[1]):null}));
     }else console.error('FORMAL_LOCAL_DIAGNOSTIC:oversize');
    }catch{console.error('FORMAL_LOCAL_DIAGNOSTIC:unclassified');}
   }
@@ -180,7 +197,7 @@ async function main(){
  if(op==='select'){
   const selected=selectPilot(policy(),{operation:process.env.OPERATION,candidate:process.env.EXPECTED_CANDIDATE,baseline:process.env.EXPECTED_BASELINE,event:process.env.GITHUB_EVENT_NAME});
   const {appendFileSync}=await import('node:fs');
-  appendFileSync(process.env.GITHUB_OUTPUT,'enabled='+Boolean(selected)+'\n');return;
+  appendFileSync(process.env.GITHUB_OUTPUT,'enabled='+Boolean(selected)+'\nreuse_external='+Boolean(selectExternalReuse(reusePolicy(),selected))+'\n');return;
  }
  const pilot=pilotOf(),cwd=realpathSync(resolve('candidate'));
  assert.ok(cwd.startsWith(realpathSync(process.cwd())+'/'));
@@ -205,7 +222,10 @@ async function main(){
   const guard=validationGuard({maxMs}),controller=guard.controller;
   try {
    const input=join(dir,'validation-input.json');save(input,{snapshot,plan});
-   const wait=bridge.run({token:process.env.GH_TOKEN,signal:controller.signal,maxMs,localGraceMs:240000}).then(permit=>{if(permit.body.outcome!=='success'){const reason=permit.body.reason;console.error('FORMAL_JOIN_FAILURE:'+(['external-failed','local-failed','join-failed','deadline','aborted'].includes(reason)?reason:'unknown'));controller.abort();throw Error('formal gate49 proof rejected');}return permit.body.joined;});
+   const reuse=selectExternalReuse(reusePolicy(),pilot);
+   if(reuse)console.log('FORMAL_REUSE_EXTERNAL:'+reuse.priorRunId+':'+reuse.artifactId);
+   const reader=reuse?args=>readReusedExternalProof({...args,pin:reuse}):undefined;
+   const wait=bridge.run({token:process.env.GH_TOKEN,signal:controller.signal,maxMs,localGraceMs:240000,...(reader?{reader}:{})}).then(permit=>{if(permit.body.outcome!=='success'){const reason=permit.body.reason;console.error('FORMAL_JOIN_FAILURE:'+(['external-failed','local-failed','join-failed','deadline','aborted'].includes(reason)?reason:'unknown'));controller.abort();throw Error('formal gate49 proof rejected');}return permit.body.joined;});
    const child=callAdapter(cwd,'validate',input,join(dir,'product-verdict.json'),{...safeValidationEnv(process.env),...bridge.childEnv},controller.signal);
    let verdict,joined;
    try{[verdict,joined]=await Promise.all([child,wait]);}catch(e){controller.abort();await Promise.allSettled([child,wait]);throw e;}

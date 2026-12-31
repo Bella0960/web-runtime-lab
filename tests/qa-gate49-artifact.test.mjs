@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {makePlan,minimumTests,fileId,workflowPath} from '../scripts/qa-gate49-proof.mjs';
-import {readExternalProof,decodeProofArchive} from '../scripts/qa-gate49-artifact.mjs';
+import {readExternalProof,decodeProofArchive,readReusedExternalProof,priorExternalPlan} from '../scripts/qa-gate49-artifact.mjs';
 import {history,files} from './qa-gate49-fixture.mjs';
 const p=makePlan({bindings:{candidate:'a'.repeat(40),baseline:'b'.repeat(40),controller:'c'.repeat(40),lock:'d'.repeat(64),runId:11,attempt:1,workflowId:22,workflow:workflowPath,repository:'owner/repo',node:'v22.22.0',platform:'linux',arch:'x64'},tracked:files,discovered:files,history});
 const b=p.bindings;const counts=f=>({tests:minimumTests(p,f),failed:0,passed:minimumTests(p,f),cancelled:0,skipped:0,todo:0,topLevel:minimumTests(p,f),suites:0});
@@ -39,3 +39,16 @@ test('wrong artifact binding rejected before download',async()=>{const d=fixture
 
 test('completed external job with delayed artifact listing remains pending',async()=>{const d=fixture(),old=d.fetch;d.fetch=async(url,opts)=>url.includes('/artifacts?')?Response.json({total_count:0,artifacts:[]}):old(url,opts);assert.deepEqual(await read(d),{status:'pending'});});
 test('failed job-bound artifact marker rejects before download',async()=>{const d=fixture();d.job.steps[0].conclusion='failure';await assert.rejects(read(d));assert.equal(d.requests.length,3);});
+
+test('reuse validates the original completed external job and rebinds only identical plan metadata',async()=>{
+ const d=fixture();d.run.status='completed';
+ const current=makePlan({bindings:{...b,runId:99,controller:'f'.repeat(40)},tracked:files,discovered:files,history});
+ const pin={candidate:b.candidate,baseline:b.baseline,priorController:b.controller,priorRunId:11,priorAttempt:1,jobId:12,artifactId:13,archiveSha256:d.artifact.digest.slice(7)};
+ assert.deepEqual(priorExternalPlan(current,pin),p);
+ const r=await readReusedExternalProof({plan:current,pin,token:'fixture',fetchImpl:d.fetch});
+ assert.deepEqual(r.receipt.rows,receipt.rows);assert.deepEqual(r.receipt.build,receipt.build);assert.deepEqual(r.receipt.bindings,current.bindings);
+ assert.equal(r.origin.artifactId,13);
+ await assert.rejects(readReusedExternalProof({plan:current,pin:{...pin,archiveSha256:'f'.repeat(64)},token:'fixture',fetchImpl:d.fetch}));
+ assert.throws(()=>priorExternalPlan(current,{...pin,candidate:'f'.repeat(40)}));
+ d.run.status='in_progress';await assert.rejects(readReusedExternalProof({plan:current,pin,token:'fixture',fetchImpl:d.fetch}));
+});
