@@ -1,0 +1,81 @@
+name: Exact local partition failure evidence only
+on:
+  push:
+    branches: [qa/729-local-part-failure-evidence]
+permissions:
+  contents: read
+jobs:
+  inspect-failed-partition:
+    if: github.ref == 'refs/heads/qa/729-local-part-failure-evidence' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Public content guard
+        run: node scripts/public-content-check.mjs
+      - name: Fetch exact read-only candidate
+        env:
+          SOURCE_REPOSITORY: ${{ secrets.CANDIDATE_REPOSITORY }}
+          EXPECTED_CANDIDATE: 1633b5810f4117d64a6b904b6a8e5dc32a67e5a7
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$SOURCE_REPOSITORY"
+          git clone --quiet --no-checkout "https://github.com/$SOURCE_REPOSITORY.git" candidate
+          git -C candidate fetch --quiet --no-tags origin "$EXPECTED_CANDIDATE"
+          git -C candidate checkout --quiet --detach FETCH_HEAD
+          test "$(git -C candidate rev-parse HEAD)" = "$EXPECTED_CANDIDATE"
+      - name: Select exact reviewed browser cache
+        id: pin
+        run: node scripts/qa-browser-cache.mjs select candidate/package-lock.json
+      - name: Restore approved browser cache
+        if: steps.pin.outputs.enabled == 'true'
+        id: browser
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: qa-browser-bin-v1-ubuntu24-x64-playwright-1.64.1
+      - name: Prepare pinned browser binaries if missing
+        if: steps.pin.outputs.enabled == 'true' && steps.browser.outputs.cache-hit != 'true'
+        run: node scripts/qa-browser-cache.mjs install
+      - name: Prepare isolated build and both engines
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          log=$(mktemp)
+          trap 'rm -f "$log"' EXIT
+          stage() {
+            label="$1"; shift
+            if ! env -i PATH="$PATH" HOME="$HOME" CI=true TMPDIR="$RUNNER_TEMP" "$@" >>"$log" 2>&1; then
+              echo "FORMAL_EXTERNAL_PREP_FAILED $label"; exit 1
+            fi
+          }
+          stage deps npm ci --no-audit --no-fund
+          stage build npm run build
+          stage chromium npx playwright install --with-deps chromium
+          stage webkit node scripts/qa-install-webkit.mjs
+      - name: Inspect original local partition only without deployment
+        shell: bash
+        run: |
+          node --input-type=module <<'JS'
+          import {createHash} from 'node:crypto';
+          import {resolve} from 'node:path';
+          import {makePlan,workflowPath} from './scripts/qa-gate49-proof.mjs';
+          import {trackedFiles,actualFiles,regular} from './scripts/qa-gate49-fs.mjs';
+          import {runProofShard} from './scripts/qa-gate49-product-local.mjs';
+          const cwd=resolve('candidate'),candidate='1633b5810f4117d64a6b904b6a8e5dc32a67e5a7',baseline='ca708151502643d4a30b229aa8492518288a65e3';
+          const plan=makePlan({bindings:{candidate,baseline,controller:process.env.GITHUB_SHA,lock:createHash('sha256').update(regular(cwd,'package-lock.json')).digest('hex'),runId:Number(process.env.GITHUB_RUN_ID),attempt:Number(process.env.GITHUB_RUN_ATTEMPT),workflowId:428897690,workflow:workflowPath,repository:process.env.GITHUB_REPOSITORY,node:process.version,platform:process.platform,arch:process.arch},tracked:trackedFiles(cwd),discovered:actualFiles(cwd)});
+          try {
+            const proof=await runProofShard(cwd,plan,0,process.env);
+            console.log('LOCAL_EVIDENCE_ONLY:'+JSON.stringify({files:proof.rows.length,tests:proof.rows.reduce((s,r)=>s+r.final.tests,0),retries:proof.rows.filter(r=>r.retry).length,elapsedMs:proof.elapsedMs}));
+          } catch {
+            console.error('LOCAL_EVIDENCE_ONLY:failed; no deployment or formal proof');
+            process.exitCode=1;
+          }
+          JS
