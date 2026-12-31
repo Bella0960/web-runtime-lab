@@ -1,0 +1,82 @@
+name: 726 external failure evidence only
+on:
+  push:
+    branches: [qa/726-external-failure-evidence]
+permissions:
+  contents: read
+jobs:
+  inspect-failed-partition:
+    if: github.ref == 'refs/heads/qa/726-external-failure-evidence' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Public content guard
+        run: node scripts/public-content-check.mjs
+      - name: Fetch exact read-only candidate
+        env:
+          SOURCE_REPOSITORY: ${{ secrets.CANDIDATE_REPOSITORY }}
+          EXPECTED_CANDIDATE: 1db5d62a5fd22a39ac6866db1c4c56cfc5617bbb
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$SOURCE_REPOSITORY"
+          git clone --quiet --no-checkout "https://github.com/$SOURCE_REPOSITORY.git" candidate
+          git -C candidate fetch --quiet --no-tags origin "$EXPECTED_CANDIDATE"
+          git -C candidate checkout --quiet --detach FETCH_HEAD
+          test "$(git -C candidate rev-parse HEAD)" = "$EXPECTED_CANDIDATE"
+      - name: Select exact reviewed browser cache
+        id: pin
+        run: node scripts/qa-browser-cache.mjs select candidate/package-lock.json
+      - name: Restore approved browser cache
+        if: steps.pin.outputs.enabled == 'true'
+        id: browser
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: qa-browser-bin-v1-ubuntu24-x64-playwright-1.64.1
+      - name: Prepare pinned browser binaries if missing
+        if: steps.pin.outputs.enabled == 'true' && steps.browser.outputs.cache-hit != 'true'
+        run: node scripts/qa-browser-cache.mjs install
+      - name: Prepare isolated build and both engines
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          log=$(mktemp)
+          trap 'rm -f "$log"' EXIT
+          stage() {
+            label="$1"; shift
+            if ! env -i PATH="$PATH" HOME="$HOME" CI=true TMPDIR="$RUNNER_TEMP" "$@" >>"$log" 2>&1; then
+              echo "FORMAL_EXTERNAL_PREP_FAILED $label"; exit 1
+            fi
+          }
+          stage deps npm ci --no-audit --no-fund
+          stage build npm run build
+          stage chromium npx playwright install --with-deps chromium
+          stage webkit node scripts/qa-install-webkit.mjs
+      - name: Diagnose only the failed external partition
+        shell: bash
+        run: |
+          node --input-type=module <<'JS'
+          import {createHash} from 'node:crypto';
+          import {readFileSync,realpathSync} from 'node:fs';
+          import {execFileSync} from 'node:child_process';
+          import {makePlan,workflowPath,trustedHistory} from './scripts/qa-gate49-proof.mjs';
+          import {trackedFiles,actualFiles,regular} from './scripts/qa-gate49-fs.mjs';
+          import {runProofShard} from './scripts/qa-gate49-product-local.mjs';
+          try {
+            const cwd=realpathSync('candidate'),p=JSON.parse(readFileSync('.github/qa-formal-core-pilot.json','utf8'));
+            const hash=b=>createHash('sha256').update(b).digest('hex');
+            const git=(...args)=>execFileSync('git',args,{cwd,encoding:'utf8',stdio:['ignore','pipe','ignore']}).trim();
+            if(p.candidate!=='1db5d62a5fd22a39ac6866db1c4c56cfc5617bbb'||git('rev-parse','HEAD')!==p.candidate||git('status','--porcelain')!==''||hash(regular(cwd,'scripts/qa-formal-core-adapter.mjs'))!==p.adapterSha256)throw Error('binding');
+            const plan=makePlan({bindings:{candidate:p.candidate,baseline:p.baseline,controller:process.env.GITHUB_SHA,lock:hash(regular(cwd,'package-lock.json')),runId:Number(process.env.GITHUB_RUN_ID),attempt:Number(process.env.GITHUB_RUN_ATTEMPT),workflowId:428897690,workflow:workflowPath,repository:process.env.GITHUB_REPOSITORY,node:process.version,platform:process.platform,arch:process.arch},tracked:trackedFiles(cwd),discovered:actualFiles(cwd),history:trustedHistory});
+            const receipt=await runProofShard(cwd,plan,1,process.env);
+            console.log('DIAGNOSTIC_EXTERNAL_PASS: files='+receipt.rows.length+'; tests='+receipt.rows.reduce((n,r)=>n+r.final.tests,0)+'; ms='+receipt.elapsedMs);
+          } catch { console.error('DIAGNOSTIC_EXTERNAL_FAILED; no publication capability');process.exitCode=1; }
+          JS
