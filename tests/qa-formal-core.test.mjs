@@ -5,8 +5,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {EventEmitter} from 'node:events';
-import {selectPilot,selectExternalReuse,assertFinalInventory,validationGuard,safeValidationEnv,credentialedAdapterEnv,deploymentFingerprint,normalizedBuild,completeGates,makeValidationRecord,requireValidationRecord} from '../scripts/qa-formal-core.mjs';
-import {makePlan,workflowPath} from '../scripts/qa-gate49-proof.mjs';
+import {selectPilot,selectExternalReuse,assertFinalInventory,validationGuard,safeValidationEnv,credentialedAdapterEnv,deploymentFingerprint,normalizedBuild,completeGates,makeValidationRecord,requireValidationRecord,summarizeLocalShardDiagnostics} from '../scripts/qa-formal-core.mjs';
+import {makePlan,workflowPath,fileId} from '../scripts/qa-gate49-proof.mjs';
 const candidate='a'.repeat(40),baseline='b'.repeat(40),policy={version:1,enabled:true,candidate,baseline,adapterSha256:'c'.repeat(64)};
 import {history,files} from './qa-gate49-fixture.mjs';
 const plan=makePlan({bindings:{candidate,baseline,controller:'c'.repeat(40),lock:'d'.repeat(64),runId:11,attempt:1,workflowId:22,workflow:workflowPath,repository:'owner/repo',node:'v22.23.5',platform:'linux',arch:'x64'},tracked:files,discovered:files,history});
@@ -135,4 +135,13 @@ test('external reuse is explicitly restricted to exact candidate baseline and un
  assert.throws(()=>selectExternalReuse(cfg,matching,{hashObject:()=> 'f'.repeat(40)}));
  const bad={...cfg,contract:{...cfg.contract,'unexpected.js':'a'.repeat(40)}};
  assert.throws(()=>selectExternalReuse(bad,matching,{hashObject:f=>bad.contract[f]}));
+});
+
+test('local sealed shard diagnostic forwards only bounded known hashes and fixed reasons',()=>{
+ const tracked=['tests/a.test.mjs','tests/b.test.mjs'],id=fileId(tracked[0]),valid={part:0,exit:'fail',ledger:'present',selected:2,completed:2,issues:[{id,reason:'test-failed',extra:'private-text'}],extra:'private-text'};
+ const mark=x=>'FORMAL_SHARD_DIAGNOSTIC:'+JSON.stringify(x);
+ assert.deepEqual(summarizeLocalShardDiagnostics('private-text\n'+mark(valid),tracked),[{part:0,exit:'fail',ledger:'present',selected:2,completed:2,issues:[{id,reason:'test-failed'}]}]);
+ for(const bad of [{...valid,part:1},{...valid,exit:'private-text'},{...valid,completed:3},{...valid,selected:99},{...valid,issues:[{id:'a'.repeat(16),reason:'test-failed'}]},{...valid,issues:[{id,reason:'private-text'}]}])assert.deepEqual(summarizeLocalShardDiagnostics(mark(bad),tracked),[]);
+ assert.deepEqual(summarizeLocalShardDiagnostics('FORMAL_SHARD_DIAGNOSTIC:{broken',tracked),[]);
+ assert.equal(summarizeLocalShardDiagnostics(Array(6).fill(mark(valid)).join('\n'),tracked).length,4);
 });
