@@ -1,0 +1,89 @@
+name: 729 exact failed font file evidence only
+on:
+  push:
+    branches: [qa/729-font-failure-evidence]
+permissions:
+  contents: read
+jobs:
+  inspect-failed-partition:
+    if: github.ref == 'refs/heads/qa/729-font-failure-evidence' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Public content guard
+        run: node scripts/public-content-check.mjs
+      - name: Fetch exact read-only candidate
+        env:
+          SOURCE_REPOSITORY: ${{ secrets.CANDIDATE_REPOSITORY }}
+          EXPECTED_CANDIDATE: 9960c86624e00e7c2ed11e18e64d152b1d0c4a1e
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$SOURCE_REPOSITORY"
+          git clone --quiet --no-checkout "https://github.com/$SOURCE_REPOSITORY.git" candidate
+          git -C candidate fetch --quiet --no-tags origin "$EXPECTED_CANDIDATE"
+          git -C candidate checkout --quiet --detach FETCH_HEAD
+          test "$(git -C candidate rev-parse HEAD)" = "$EXPECTED_CANDIDATE"
+      - name: Select exact reviewed browser cache
+        id: pin
+        run: node scripts/qa-browser-cache.mjs select candidate/package-lock.json
+      - name: Restore approved browser cache
+        if: steps.pin.outputs.enabled == 'true'
+        id: browser
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: qa-browser-bin-v1-ubuntu24-x64-playwright-1.64.1
+      - name: Prepare pinned browser binaries if missing
+        if: steps.pin.outputs.enabled == 'true' && steps.browser.outputs.cache-hit != 'true'
+        run: node scripts/qa-browser-cache.mjs install
+      - name: Prepare isolated build and both engines
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          log=$(mktemp)
+          trap 'rm -f "$log"' EXIT
+          stage() {
+            label="$1"; shift
+            if ! env -i PATH="$PATH" HOME="$HOME" CI=true TMPDIR="$RUNNER_TEMP" "$@" >>"$log" 2>&1; then
+              echo "FORMAL_EXTERNAL_PREP_FAILED $label"; exit 1
+            fi
+          }
+          stage deps npm ci --no-audit --no-fund
+          stage build npm run build
+          stage chromium npx playwright install --with-deps chromium
+          stage webkit node scripts/qa-install-webkit.mjs
+      - name: Reproduce only failed font library test
+        shell: bash
+        run: |
+          node --input-type=module <<'JS'
+          import {spawnSync} from 'node:child_process';
+          import {readFileSync,mkdtempSync,rmSync,openSync,closeSync} from 'node:fs';
+          import {join} from 'node:path';
+          const tmp=mkdtempSync(join(process.env.RUNNER_TEMP,'font-failed-diag-'));
+          const env={};
+          for(const k of ['PATH','HOME','USER','LOGNAME','LANG','LC_ALL','TZ','CI','GITHUB_ACTIONS','GITHUB_RUN_ID','GITHUB_RUN_ATTEMPT','GITHUB_SHA','RUNNER_TEMP','TMPDIR','PLAYWRIGHT_BROWSERS_PATH','PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD','NODE_EXTRA_CA_CERTS'])if(typeof process.env[k]==='string')env[k]=process.env[k];
+          const files=['tests/chat-global-font-library.browser.test.mjs'];
+          let failed=false;
+          try {
+            for(const [i,file] of files.entries()){
+              const log=join(tmp,'output-'+i),fd=openSync(log,'wx',0o600);
+              let r;const time=performance.now();try{r=spawnSync(process.execPath,['--test','--test-concurrency=1',file],{cwd:'candidate',env,stdio:['ignore',fd,fd],timeout:1000000});}finally{closeSync(fd);}
+              const raw=readFileSync(log,'utf8');
+              const locations=[...raw.matchAll(/(?:^|[\/\\])(?:tests[\/\\])?((?:chat-global-font-library|uploaded-font-library|font-save-reload)[a-z.-]*\.mjs):(\d+):(\d+)/gm)].map(m=>m[1]+':'+m[2]+':'+m[3]);
+              const codes=[...new Set([...raw.matchAll(/\b(?:ERR_TEST_FAILURE|ERR_ASSERTION|TimeoutError|AssertionError|testTimeoutFailure|test timed out|testCodeFailure|ERR_MODULE_NOT_FOUND|ERR_WORKER_OUT_OF_MEMORY|ETIMEDOUT)\b/g)].map(m=>m[0]))];
+              const cases=[...raw.matchAll(/not ok \d+ - (global font library and chat typography (?:chromium|webkit))/g)].map(m=>m[1]);
+              const counts=[...raw.matchAll(/# (?:tests|pass|fail|cancelled|skipped|todo) \d+/g)].map(m=>m[0]);
+              console.log('FONT_FILE_DIAG:'+JSON.stringify({file,result:r.status===0?'pass':'fail',ms:Math.round(performance.now()-time),locations:[...new Set(locations)],codes,cases,counts}));
+              if(r.status!==0)failed=true;
+            }
+            if(failed)process.exitCode=1;
+          }finally{rmSync(tmp,{recursive:true,force:true});}
+          JS
