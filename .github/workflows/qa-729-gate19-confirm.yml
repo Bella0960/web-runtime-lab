@@ -1,0 +1,52 @@
+name: 729 exact original gate 19 verification
+on:
+  push:
+    branches: [qa/729-gate19-direct-confirm]
+permissions:
+  contents: read
+jobs:
+  inspect-failed-partition:
+    if: github.ref == 'refs/heads/qa/729-gate19-direct-confirm' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Public content guard
+        run: node scripts/public-content-check.mjs
+      - name: Fetch exact read-only candidate
+        env:
+          SOURCE_REPOSITORY: ${{ secrets.CANDIDATE_REPOSITORY }}
+          EXPECTED_CANDIDATE: 9960c86624e00e7c2ed11e18e64d152b1d0c4a1e
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$SOURCE_REPOSITORY"
+          git clone --quiet --no-checkout "https://github.com/$SOURCE_REPOSITORY.git" candidate
+          git -C candidate fetch --quiet --no-tags origin "$EXPECTED_CANDIDATE"
+          git -C candidate checkout --quiet --detach FETCH_HEAD
+          test "$(git -C candidate rev-parse HEAD)" = "$EXPECTED_CANDIDATE"
+      - name: Verify exact original gate 19 after build
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          log=$(mktemp)
+          trap 'rm -f "$log"' EXIT
+          for stage in deps build; do
+            if [ "$stage" = deps ]; then
+              env -i PATH="$PATH" HOME="$HOME" CI=true TMPDIR="$RUNNER_TEMP" npm ci --no-audit --no-fund >"$log" 2>&1 || { echo "GATE19_PREP_FAILED:deps"; exit 1; }
+            else
+              env -i PATH="$PATH" HOME="$HOME" CI=true TMPDIR="$RUNNER_TEMP" npm run build >"$log" 2>&1 || { echo "GATE19_PREP_FAILED:build"; exit 1; }
+            fi
+          done
+          set +e
+          env -i PATH="$PATH" HOME="$HOME" CI=true TMPDIR="$RUNNER_TEMP" npm run test:pwa:navigation >"$log" 2>&1
+          result=$?
+          set -e
+          grep -E '^# (tests|pass|fail|cancelled|skipped|todo) [0-9]+$|^not ok [0-9]+ - ' "$log" | sed -E 's/^not ok ([0-9]+).*/GATE19_FAILED_TEST:\1/' || true
+          if [ "$result" -eq 0 ]; then echo GATE19_EXACT_PASS; else echo GATE19_EXACT_FAIL; exit 1; fi
