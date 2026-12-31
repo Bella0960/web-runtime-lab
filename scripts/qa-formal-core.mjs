@@ -146,6 +146,21 @@ function checkSnapshot(snapshot,pilot){
  assert.equal(snapshot.lane,'core');
  assert.ok(Object.keys(snapshot).every(k=>['source','qaVersionId','coreVersionId','lane'].includes(k)));
 }
+// Diagnostics only: never share raw sealed output or trust it as a gate receipt.
+// Re-emit the fixed schema and tracked-file hashes only, with bounded counts.
+export function summarizeLocalShardDiagnostics(sealed,tracked){
+ const ids=new Set(tracked.map(fileId)),results=[];
+ const reasons=new Set(['wrapper-failed','test-failed','unsafe-count','historical-floor','missing-wrapper']);
+ for(const line of sealed.split(/\r?\n/)){
+  if(!line.startsWith('FORMAL_SHARD_DIAGNOSTIC:')||line.length>16384)continue;
+  let d;try{d=JSON.parse(line.slice('FORMAL_SHARD_DIAGNOSTIC:'.length));}catch{continue;}
+  if(!d||d.part!==0||!['pass','fail','incomplete'].includes(d.exit)||!['present','missing'].includes(d.ledger)||!Number.isSafeInteger(d.selected)||d.selected<1||d.selected>ids.size||!Number.isSafeInteger(d.completed)||d.completed<0||d.completed>d.selected||!Array.isArray(d.issues)||d.issues.length>40)continue;
+  if(!d.issues.every(x=>x&&ids.has(x.id)&&reasons.has(x.reason)))continue;
+  results.push({part:0,exit:d.exit,ledger:d.ledger,selected:d.selected,completed:d.completed,issues:d.issues.map(x=>({id:x.id,reason:x.reason}))});
+  if(results.length===4)break;
+ }
+ return results;
+}
 async function callAdapter(cwd,op,input,result,env,signal){
  // Adapter is an exact hashed reviewed module. The trusted controller calls
  // only these fixed functions; no public skip-test CLI flag is introduced.
@@ -170,7 +185,7 @@ async function callAdapter(cwd,op,input,result,env,signal){
      const paths=trackedFiles(cwd).filter(p=>/^tests\/[A-Za-z0-9._-]+\.test\.(mjs|js)$/.test(p));
      const locations=summarizeSealedNodeFailures(sealed,paths.map(p=>p.slice(6))).map(x=>({id:fileId('tests/'+x.file),line:x.line,code:x.code}));
      const internalLine=sealed.match(/qa-gate49-product-local\.mjs:([0-9]{1,5}):[0-9]{1,5}/);
-     console.error('FORMAL_LOCAL_DIAGNOSTIC:'+JSON.stringify({stage:receiptStage(observed,summarizeSealedFailure(source,sealed)),locations,localProofLine:internalLine?Number(internalLine[1]):null}));
+     console.error('FORMAL_LOCAL_DIAGNOSTIC:'+JSON.stringify({stage:receiptStage(observed,summarizeSealedFailure(source,sealed)),locations,localProofLine:internalLine?Number(internalLine[1]):null,localShard:summarizeLocalShardDiagnostics(sealed,trackedFiles(cwd))}));
     }else console.error('FORMAL_LOCAL_DIAGNOSTIC:oversize');
    }catch{console.error('FORMAL_LOCAL_DIAGNOSTIC:unclassified');}
   }
