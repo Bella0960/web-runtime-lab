@@ -1,4 +1,4 @@
-name: 753 recurring cloud-message concurrent neighborhood (no deploy)
+name: 753 exact external prefix diagnosis (no deploy)
 on:
   push:
     branches: [diagnostic/752-three-exact-failures-0101]
@@ -7,7 +7,7 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 18
     steps:
       - uses: actions/setup-node@v4
         with:
@@ -37,5 +37,24 @@ jobs:
           stage build npm run build
           failed=0
           check(){ local label="$1"; shift; if "$@" >"$log" 2>&1; then echo "EXACT_PASS:$label"; tail -9 "$log"; else echo "EXACT_FAIL:$label"; grep -A 42 -B 2 "not ok" "$log" | tail -180 || true; tail -9 "$log"; failed=1; fi; }
-          check cloud-neighborhood node --test --test-concurrency=3 tests/chat-time-setting.browser.test.mjs tests/chat-time-settings.test.mjs tests/chat-unsent-draft-context.test.mjs tests/clock-palette-longpress.test.mjs tests/cloud-message-workerd.runtime.test.mjs tests/cloud-push-mobile-qa-integration.test.mjs tests/cloud-role-founder-pilot-browser.runtime.test.mjs tests/cloud-role-founder-pilot.test.mjs tests/cloud-role-output.test.mjs tests/cloud-role-presence-lifecycle.test.mjs tests/context-consumer-contract.test.mjs tests/cooking-interaction-guard.test.mjs tests/cooking-storage-trust.test.mjs tests/couple-ai-invitation.test.mjs tests/couple-role-binding.test.mjs tests/creator-market-media-workerd.runtime.test.mjs tests/creator-market-media.test.mjs tests/creator-market-workerd.runtime.test.mjs
+          cat > "$RUNNER_TEMP/qa-prefix-diagnostic.mjs" <<'JS'
+          import { spawnSync,execFileSync } from 'node:child_process';
+          import {pathToFileURL} from 'node:url';
+          import {resolve} from 'node:path';
+          const {fileId,possibleNodeTest,trustedHistory}=await import(pathToFileURL(resolve('scripts/qa-gate49-proof.mjs')));
+          const paths=execFileSync('git',['ls-files','-z'],{encoding:'utf8'}).split('\0').filter(Boolean).filter(possibleNodeTest);
+          const mapping=new Map(paths.map(p=>[fileId(p),p]));
+          const historical=trustedHistory.parts.flatMap(x=>x.files.map(f=>mapping.get(f.id)));
+          if(historical.some(f=>!f))throw Error('original inventory missing');
+          const parts=trustedHistory.parts.map((x,i)=>({files:x.files.map(f=>mapping.get(f.id)),ms:i?612903:467828}));
+          for(const f of paths.filter(x=>!historical.includes(x)).sort()){const p=parts[0].ms<=parts[1].ms?parts[0]:parts[1];p.files.push(f);p.ms+=30000;}
+          const files=parts[1].files.sort();const i=files.indexOf('tests/cloud-message-workerd.runtime.test.mjs');
+          if(files.length!==283||i<0)throw Error('external partition mismatch');
+          const prefix=files.slice(0,i+15);
+          const env={};for(const k of ['PATH','HOME','USER','LOGNAME','LANG','LC_ALL','TZ','CI','GITHUB_ACTIONS','GITHUB_RUN_ID','GITHUB_RUN_ATTEMPT','GITHUB_SHA','RUNNER_TEMP','TMPDIR','PLAYWRIGHT_BROWSERS_PATH','PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD','NODE_EXTRA_CA_CERTS'])if(typeof process.env[k]==='string')env[k]=process.env[k];
+          console.log('EXACT_EXTERNAL_PREFIX:'+prefix.length+'/'+files.length);
+          const result=spawnSync(process.execPath,['--test','--test-concurrency=3','--test-reporter=tap',...prefix],{env,stdio:'inherit',timeout:12*60_000});
+          process.exitCode=result.status===0?0:1;
+          JS
+          check cloud-external-prefix node "$RUNNER_TEMP/qa-prefix-diagnostic.mjs"
           exit "$failed"
