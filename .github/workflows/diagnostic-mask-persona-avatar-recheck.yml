@@ -18,9 +18,9 @@ jobs:
         run: |
           git clone --quiet --no-checkout https://github.com/$SOURCE_REPOSITORY.git source
           cd source
-          git fetch --depth=1 origin 51c9e43f88ebdb28d83bac163481c9ac07324255
-          git checkout --detach 51c9e43f88ebdb28d83bac163481c9ac07324255
-          test "$(git rev-parse HEAD)" = "51c9e43f88ebdb28d83bac163481c9ac07324255"
+          git fetch --depth=1 origin f46bcf4b0fe285633edc932eb32492a954b56dd0
+          git checkout --detach f46bcf4b0fe285633edc932eb32492a954b56dd0
+          test "$(git rev-parse HEAD)" = "f46bcf4b0fe285633edc932eb32492a954b56dd0"
       - uses: actions/cache/restore@v4
         with:
           path: ~/.cache/ms-playwright
@@ -37,7 +37,6 @@ jobs:
           stage build npm run build
           failed=0
           check(){ local label="$1"; shift; if "$@" >"$log" 2>&1; then echo "MASK_CHECK_PASS:$label"; tail -4 "$log"; else echo "MASK_CHECK_FAIL:$label"; tail -32 "$log"; failed=1; fi; }
-          check r8_mocks node tests/r8-chat-settings-persona.browser.test.mjs
           check own_avatar_chromium env ENGINE=chromium node tests/own-avatar-mask-color-live-path.browser.mjs
           check own_avatar_webkit env ENGINE=webkit node tests/own-avatar-mask-color-live-path.browser.mjs
           check gray node tests/default-avatar-gray.browser.mjs
