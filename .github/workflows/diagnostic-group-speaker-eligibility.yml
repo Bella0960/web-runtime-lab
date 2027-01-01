@@ -18,9 +18,9 @@ jobs:
         run: |
           git clone --quiet --no-checkout https://github.com/$SOURCE_REPOSITORY.git source
           cd source
-          git fetch --depth=1 origin 1b4674d260453921b7c1e177098d7209af47c8c0
-          git checkout --detach 1b4674d260453921b7c1e177098d7209af47c8c0
-          test "$(git rev-parse HEAD)" = "1b4674d260453921b7c1e177098d7209af47c8c0"
+          git fetch --depth=1 origin 28f8e581d9d85c0b60186cd02c77030e8f89be71
+          git checkout --detach 28f8e581d9d85c0b60186cd02c77030e8f89be71
+          test "$(git rev-parse HEAD)" = "28f8e581d9d85c0b60186cd02c77030e8f89be71"
       - uses: actions/cache/restore@v4
         with:
           path: ~/.cache/ms-playwright
@@ -36,8 +36,9 @@ jobs:
           stage webkit node scripts/qa-install-webkit.mjs
           stage build npm run build
           failed=0
-          check(){ local label="$1"; shift; if "$@" >"$log" 2>&1; then echo "MASK_CHECK_PASS:$label"; tail -4 "$log"; else echo "MASK_CHECK_FAIL:$label"; tail -32 "$log"; failed=1; fi; }
+          check(){ local label="$1"; shift; if "$@" >"$log" 2>&1; then echo "MASK_CHECK_PASS:$label"; tail -4 "$log"; else echo "MASK_CHECK_FAIL:$label"; tail -65 "$log"; failed=1; fi; }
+          check memory node --test tests/chat-turn-memory.test.mjs
+          check group_settings_chromium env ENGINE=chromium node --test tests/group-settings-runtime.browser.test.mjs
+          check group_settings_webkit env ENGINE=webkit node --test tests/group-settings-runtime.browser.test.mjs
           check group_eligibility node --test tests/group-speaker-availability.browser.test.mjs
-          check group_private_chromium env ENGINE=chromium node --test tests/group-private-followup-tail.browser.test.mjs
-          check group_private_webkit env ENGINE=webkit node --test tests/group-private-followup-tail.browser.test.mjs
           exit "$failed"
