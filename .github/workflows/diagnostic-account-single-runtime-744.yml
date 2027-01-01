@@ -1,0 +1,37 @@
+name: Account single runtime continuity (no deploy)
+on:
+  push:
+    branches: [diagnostic/account-single-runtime-744-0101]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Exact source
+        env:
+          SOURCE_REPOSITORY: ${{ secrets.CANDIDATE_REPOSITORY }}
+        run: |
+          git clone --quiet --no-checkout https://github.com/$SOURCE_REPOSITORY.git source
+          cd source
+          git fetch --depth=1 origin 7b568d839e641e9afdd0050965706f6d4a8a1a43
+          git checkout --detach 7b568d839e641e9afdd0050965706f6d4a8a1a43
+          test "$(git rev-parse HEAD)" = "7b568d839e641e9afdd0050965706f6d4a8a1a43"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: qa-browser-bin-v1-ubuntu24-x64-playwright-1.64.1
+      - name: Install and verify
+        working-directory: source
+        run: |
+          npm ci --no-audit --no-fund
+          node --test tests/account-storage-isolation.test.mjs tests/worker-page-auth-runtime.test.mjs tests/worker-account-injection.r38.test.mjs tests/release-account-assets-gate.test.mjs tests/scope-enumeration-cache.test.mjs tests/worldbook-account-scope.integration.r38.test.mjs
+          npx playwright install --with-deps chromium
+          node scripts/qa-install-webkit.mjs
+          node tests/account-single-runtime-legacy-physical.browser.test.mjs
+          node tests/account-scope-gate.browser.mjs
+          node tests/account-scope-lifecycle.browser.mjs
