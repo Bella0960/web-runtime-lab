@@ -18,9 +18,9 @@ jobs:
         run: |
           git clone --quiet --no-checkout https://github.com/$SOURCE_REPOSITORY.git source
           cd source
-          git fetch --depth=1 origin cbfe39851db23c1e15ce1360e5d47f25987d1fde
-          git checkout --detach cbfe39851db23c1e15ce1360e5d47f25987d1fde
-          test "$(git rev-parse HEAD)" = "cbfe39851db23c1e15ce1360e5d47f25987d1fde"
+          git fetch --depth=1 origin 09b27529903a65f4ae791ab448ccc8bbd9097a6c
+          git checkout --detach 09b27529903a65f4ae791ab448ccc8bbd9097a6c
+          test "$(git rev-parse HEAD)" = "09b27529903a65f4ae791ab448ccc8bbd9097a6c"
       - uses: actions/cache/restore@v4
         with:
           path: ~/.cache/ms-playwright
