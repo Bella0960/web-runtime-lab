@@ -1,0 +1,36 @@
+name: Account physical continuity exact browser check (no deploy)
+on:
+  push:
+    branches: [diagnostic/account-single-runtime-744-cache-0101]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Exact source
+        env:
+          SOURCE_REPOSITORY: ${{ secrets.CANDIDATE_REPOSITORY }}
+        run: |
+          git clone --quiet --no-checkout https://github.com/$SOURCE_REPOSITORY.git source
+          cd source
+          git fetch --depth=1 origin 25a5bd55cac2da13e2e30e166b32c0fbb8037a07
+          git checkout --detach 25a5bd55cac2da13e2e30e166b32c0fbb8037a07
+          test "$(git rev-parse HEAD)" = "25a5bd55cac2da13e2e30e166b32c0fbb8037a07"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: qa-browser-bin-v1-ubuntu24-x64-playwright-1.64.1
+      - name: Install and verify
+        working-directory: source
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
+          node scripts/qa-install-webkit.mjs
+          node tests/account-single-runtime-legacy-physical.browser.test.mjs
+          node tests/account-scope-gate.browser.mjs
+          node tests/account-scope-lifecycle.browser.mjs
