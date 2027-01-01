@@ -1,4 +1,4 @@
-name: 753 exact external prefix diagnosis (no deploy)
+name: 755 exact external failure diagnosis (no deploy)
 on:
   push:
     branches: [diagnostic/752-three-exact-failures-0101]
@@ -7,7 +7,7 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 18
+    timeout-minutes: 35
     steps:
       - uses: actions/setup-node@v4
         with:
@@ -16,29 +16,29 @@ jobs:
         env:
           SOURCE_REPOSITORY: ${{ secrets.CANDIDATE_REPOSITORY }}
         run: |
-          git clone --quiet --no-checkout https://github.com/$SOURCE_REPOSITORY.git source
-          cd source
-          git fetch --depth=1 origin c9663186b675bb2882061836dc356b237e8af62f
-          git checkout --detach c9663186b675bb2882061836dc356b237e8af62f
-          test "$(git rev-parse HEAD)" = "c9663186b675bb2882061836dc356b237e8af62f"
+          git clone --quiet --no-checkout https://github.com/$SOURCE_REPOSITORY.git candidate
+          cd candidate
+          git fetch --depth=1 origin 622375cb59b4a9f34eb8f9d7e6b3ef67ee750cf2
+          git checkout --detach 622375cb59b4a9f34eb8f9d7e6b3ef67ee750cf2
+          test "$(git rev-parse HEAD)" = "622375cb59b4a9f34eb8f9d7e6b3ef67ee750cf2"
       - uses: actions/cache/restore@v4
         with:
           path: ~/.cache/ms-playwright
           key: qa-browser-bin-v1-ubuntu24-x64-playwright-1.64.1
       - name: Build and isolate failed files
-        working-directory: source
+        working-directory: candidate
         run: |
           set -euo pipefail
           log=$(mktemp); trap 'rm -f "$log"' EXIT
-          stage(){ local label="$1"; shift; if ! "$@" >"$log" 2>&1; then echo "PREP_FAIL:$label"; tail -20 "$log"; exit 1; fi; }
+          stage(){ local label="$1"; shift; if ! env -i PATH="$PATH" HOME="$HOME" CI=true TMPDIR="$RUNNER_TEMP" "$@" >>"$log" 2>&1; then echo "PREP_FAIL:$label"; exit 1; fi; }
           stage deps npm ci --no-audit --no-fund
+          stage build npm run build
           stage chromium npx playwright install --with-deps chromium
           stage webkit node scripts/qa-install-webkit.mjs
-          stage build npm run build
-          failed=0
-          check(){ local label="$1"; shift; if "$@" >"$log" 2>&1; then echo "EXACT_PASS:$label"; tail -9 "$log"; else echo "EXACT_FAIL:$label"; grep -A 42 -B 2 "not ok" "$log" | tail -180 || true; tail -9 "$log"; failed=1; fi; }
           cat > "$RUNNER_TEMP/qa-prefix-diagnostic.mjs" <<'JS'
           import { spawnSync,execFileSync } from 'node:child_process';
+          import {readFileSync,openSync,closeSync,rmSync,mkdtempSync} from 'node:fs';
+          import {join} from 'node:path';
           import {pathToFileURL} from 'node:url';
           import {resolve} from 'node:path';
           const {fileId,possibleNodeTest,trustedHistory}=await import(pathToFileURL(resolve('scripts/qa-gate49-proof.mjs')));
@@ -49,12 +49,26 @@ jobs:
           const parts=trustedHistory.parts.map((x,i)=>({files:x.files.map(f=>mapping.get(f.id)),ms:i?612903:467828}));
           for(const f of paths.filter(x=>!historical.includes(x)).sort()){const p=parts[0].ms<=parts[1].ms?parts[0]:parts[1];p.files.push(f);p.ms+=30000;}
           const files=parts[1].files.sort();const i=files.indexOf('tests/cloud-message-workerd.runtime.test.mjs');
-          if(files.length!==283||i<0)throw Error('external partition mismatch');
-          const prefix=files.slice(0,i+15);
+          if(files.length!==285||i<0)throw Error('external partition mismatch');
+          const prefix=files;
           const env={};for(const k of ['PATH','HOME','USER','LOGNAME','LANG','LC_ALL','TZ','CI','GITHUB_ACTIONS','GITHUB_RUN_ID','GITHUB_RUN_ATTEMPT','GITHUB_SHA','RUNNER_TEMP','TMPDIR','PLAYWRIGHT_BROWSERS_PATH','PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD','NODE_EXTRA_CA_CERTS'])if(typeof process.env[k]==='string')env[k]=process.env[k];
-          console.log('EXACT_EXTERNAL_PREFIX:'+prefix.length+'/'+files.length);
-          const result=spawnSync(process.execPath,['--test','--test-concurrency=3','--test-reporter=tap',...prefix],{env,stdio:'inherit',timeout:12*60_000});
-          process.exitCode=result.status===0?0:1;
+          const work=mkdtempSync(join(process.env.RUNNER_TEMP,'exact-755-'));
+          try {
+            const logfile=join(work,'private.log'),ledger=join(work,'ledger.json');
+            const fd=openSync(logfile,'wx',0o600);
+            let result;try{result=spawnSync(process.execPath,['--test','--test-concurrency=3','--test-reporter=./scripts/qa-timings.mjs',...prefix],{env:{...env,QA_FILE_VERDICTS:ledger},stdio:['ignore',fd,fd],timeout:30*60_000});}finally{closeSync(fd);}
+            const log=readFileSync(logfile,'utf8');
+            let counts=null;try{counts=JSON.parse(readFileSync(ledger,'utf8'));}catch{}
+            const cloud=counts?.summaries?.find(x=>x.file==='tests/cloud-message-workerd.runtime.test.mjs');
+            const failures=(counts?.summaries??[]).filter(x=>x.success===false).map(x=>({id:fileId(x.file),counts:x.counts}));
+            console.log('EXACT_DIAG:'+JSON.stringify({exit:result.status,selected:files.length,completed:counts?.completedFiles?.length,cloud:cloud?{success:cloud.success,counts:cloud.counts}:null,failures}));
+            for(const m of log.matchAll(/^not ok \d+ - ((?:Chromium|WebKit) (?:local|delegated) Workerd)[^\n]*\n([\s\S]*?)(?=^  \.\.\.|^# Subtest:|^ok \d+|^not ok \d+|\z)/gm)){
+              const block=m[2].slice(0,50000);
+              const lines=[...new Set([...block.matchAll(/cloud-message-workerd\.runtime\.mjs:(\d+):(\d+)/g)].map(x=>x[1]+':'+x[2]))];
+              const kinds=[...new Set([...block.matchAll(/(?:TimeoutError|AssertionError|ERR_ASSERTION|ETIMEDOUT|ECONNREFUSED|TargetClosedError|WebKit|page\.waitForFunction|locator\.waitFor|locator\.click|page\.goto|browserType\.launch|MiniflareCoreError|ERR_RUNTIME_FAILURE)/g)].map(x=>x[0]))];
+              console.log('CLOUD_FAILURE_LOCATION:'+JSON.stringify({case:m[1],lines,kinds}));
+            }
+            process.exitCode=result.status===0?0:1;
+          }finally{rmSync(work,{recursive:true,force:true});}
           JS
-          check cloud-external-prefix node "$RUNNER_TEMP/qa-prefix-diagnostic.mjs"
-          exit "$failed"
+          node "$RUNNER_TEMP/qa-prefix-diagnostic.mjs"
