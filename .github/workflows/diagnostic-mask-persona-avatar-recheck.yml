@@ -1,4 +1,4 @@
-name: 745 corrected scope event contracts (no deploy)
+name: 745 exact group native-event and worldbook harness (no deploy)
 on:
   push:
     branches: [diagnostic/mask-persona-avatar-recheck-0101]
@@ -18,9 +18,9 @@ jobs:
         run: |
           git clone --quiet --no-checkout https://github.com/$SOURCE_REPOSITORY.git source
           cd source
-          git fetch --depth=1 origin 23dbf89de4358ca303fa9fa229a5297c7b87d451
-          git checkout --detach 23dbf89de4358ca303fa9fa229a5297c7b87d451
-          test "$(git rev-parse HEAD)" = "23dbf89de4358ca303fa9fa229a5297c7b87d451"
+          git fetch --depth=1 origin a7a7d15636013531f29f85e607f2968c484582cd
+          git checkout --detach a7a7d15636013531f29f85e607f2968c484582cd
+          test "$(git rev-parse HEAD)" = "a7a7d15636013531f29f85e607f2968c484582cd"
       - uses: actions/cache/restore@v4
         with:
           path: ~/.cache/ms-playwright
@@ -37,10 +37,11 @@ jobs:
           stage build npm run build
           failed=0
           check(){ local label="$1"; shift; if "$@" >"$log" 2>&1; then echo "MASK_CHECK_PASS:$label"; tail -4 "$log"; else echo "MASK_CHECK_FAIL:$label"; tail -32 "$log"; failed=1; fi; }
-          check push_contract node --test tests/character-visible-labels.test.mjs
           check groups node --test tests/group-settings-scoped-events.browser.test.mjs
-          check moments node --test tests/moments-drawer-scoped.browser.test.mjs
-          check mask_scope node tests/mask-partition-real-scope.browser.test.mjs
+          node node_modules/vite/bin/vite.js --host 127.0.0.1 --port 8899 --strictPort >/tmp/wb-server.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true; rm -f "$log" /tmp/wb-server.log' EXIT
+          for i in {1..40}; do if curl -fsS http://127.0.0.1:8899/worldbook/characters/characters.html >/dev/null; then break; fi; sleep .25; done
+          curl -fsS http://127.0.0.1:8899/worldbook/characters/characters.html >/dev/null
           check worldbook node tests/worldbook-storage-sync-account.r39.browser.mjs
-          check notifier node --test tests/notifier-scheduler-scoped.test.mjs
           exit "$failed"
