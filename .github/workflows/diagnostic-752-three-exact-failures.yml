@@ -1,4 +1,4 @@
-name: 755 exact external failure diagnosis (no deploy)
+name: 755 UTF8 writer isolated and adjacent diagnosis (no deploy)
 on:
   push:
     branches: [diagnostic/752-three-exact-failures-0101]
@@ -50,7 +50,11 @@ jobs:
           for(const f of paths.filter(x=>!historical.includes(x)).sort()){const p=parts[0].ms<=parts[1].ms?parts[0]:parts[1];p.files.push(f);p.ms+=30000;}
           const files=parts[1].files.sort();const i=files.indexOf('tests/cloud-message-workerd.runtime.test.mjs');
           if(files.length!==285||i<0)throw Error('external partition mismatch');
-          const prefix=files;
+          const writer='tests/chat-file-writer.browser.test.mjs';
+          const index=files.indexOf(writer);
+          if(index<0||fileId(writer)!=='88477889062ca750')throw Error('wrong file');
+          let failed=false;
+          for(const prefix of [[writer],files.slice(index-3,index+4)]) {
           const env={};for(const k of ['PATH','HOME','USER','LOGNAME','LANG','LC_ALL','TZ','CI','GITHUB_ACTIONS','GITHUB_RUN_ID','GITHUB_RUN_ATTEMPT','GITHUB_SHA','RUNNER_TEMP','TMPDIR','PLAYWRIGHT_BROWSERS_PATH','PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD','NODE_EXTRA_CA_CERTS'])if(typeof process.env[k]==='string')env[k]=process.env[k];
           const work=mkdtempSync(join(process.env.RUNNER_TEMP,'exact-755-'));
           try {
@@ -59,16 +63,13 @@ jobs:
             let result;try{result=spawnSync(process.execPath,['--test','--test-concurrency=3','--test-reporter=./scripts/qa-timings.mjs',...prefix],{env:{...env,QA_FILE_VERDICTS:ledger},stdio:['ignore',fd,fd],timeout:30*60_000});}finally{closeSync(fd);}
             const log=readFileSync(logfile,'utf8');
             let counts=null;try{counts=JSON.parse(readFileSync(ledger,'utf8'));}catch{}
-            const cloud=counts?.summaries?.find(x=>x.file==='tests/cloud-message-workerd.runtime.test.mjs');
-            const failures=(counts?.summaries??[]).filter(x=>x.success===false).map(x=>({id:fileId(x.file),counts:x.counts}));
-            console.log('EXACT_DIAG:'+JSON.stringify({exit:result.status,selected:files.length,completed:counts?.completedFiles?.length,cloud:cloud?{success:cloud.success,counts:cloud.counts}:null,failures}));
-            for(const m of log.matchAll(/^not ok \d+ - ((?:Chromium|WebKit) (?:local|delegated) Workerd)[^\n]*\n([\s\S]*?)(?=^  \.\.\.|^# Subtest:|^ok \d+|^not ok \d+|\z)/gm)){
-              const block=m[2].slice(0,50000);
-              const lines=[...new Set([...block.matchAll(/cloud-message-workerd\.runtime\.mjs:(\d+):(\d+)/g)].map(x=>x[1]+':'+x[2]))];
-              const kinds=[...new Set([...block.matchAll(/(?:WORKERD_FIXTURE_TRANSPORT_(?:UNKNOWN|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|UND_ERR_SOCKET|UND_ERR_CONNECT_TIMEOUT|UND_ERR_HEADERS_TIMEOUT)|TimeoutError|AssertionError|ERR_ASSERTION|ETIMEDOUT|ECONNREFUSED|TargetClosedError|WebKit|page\.waitForFunction|locator\.waitFor|locator\.click|page\.goto|browserType\.launch|MiniflareCoreError|ERR_RUNTIME_FAILURE)/g)].map(x=>x[0]))];
-              console.log('CLOUD_FAILURE_LOCATION:'+JSON.stringify({case:m[1],lines,kinds}));
-            }
-            process.exitCode=result.status===0?0:1;
+            const row=counts?.summaries?.find(x=>x.file===writer);
+            const locations=Array.from(log.matchAll(/UTF-8 writer (chromium|webkit) failed at ([a-z-]{1,36}) \(inner line (\d+|unknown)\)/g),m=>m.slice(1));
+            const kinds=Array.from(new Set(log.match(/TimeoutError|AssertionError|ERR_ASSERTION|ECONNRESET|TargetClosedError|ENOENT|ETIMEDOUT|ERR_FAILED|ERR_ABORTED|Download canceled|Download was canceled|browserType.launch|page.goto|page.reload|locator.tap|page.waitForFunction|locator.waitFor|page.waitForEvent/g)||[]));
+            console.log('WRITER_DIAG:'+JSON.stringify({selected:prefix.length,completed:counts?.completedFiles?.length,exit:result.status,writer:row?.counts,locations,kinds}));
+            if(result.status!==0||!row?.success||counts?.completedFiles?.length!==prefix.length)failed=true;
           }finally{rmSync(work,{recursive:true,force:true});}
+          }
+          process.exitCode=failed?1:0;
           JS
           node "$RUNNER_TEMP/qa-prefix-diagnostic.mjs"
