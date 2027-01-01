@@ -1,4 +1,4 @@
-name: Media backup-first schema migration and retained backup tests (no deploy)
+name: 745 exact gate 49 failure isolation (no deploy)
 on:
   push:
     branches: [diagnostic/mask-persona-avatar-recheck-0101]
@@ -37,7 +37,8 @@ jobs:
           stage build npm run build
           failed=0
           check(){ local label="$1"; shift; if "$@" >"$log" 2>&1; then echo "MASK_CHECK_PASS:$label"; tail -4 "$log"; else echo "MASK_CHECK_FAIL:$label"; tail -32 "$log"; failed=1; fi; }
-          check media_schema node --test tests/media-schema-backup-first.browser.test.mjs
-          check legacy_complete node tests/backup-b0406-media-complete.browser.mjs
-          check legacy_defect node tests/backup-b0406-media-defect.browser.mjs
+          check push_contract node --test tests/character-visible-labels.test.mjs
+          check groups node --test tests/group-settings-scoped-events.browser.test.mjs
+          check moments node --test tests/moments-drawer-scoped.browser.test.mjs
+          check live_room env ENGINE=webkit node tests/live-room-state.browser.mjs
           exit "$failed"
