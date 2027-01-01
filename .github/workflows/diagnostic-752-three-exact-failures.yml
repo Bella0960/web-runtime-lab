@@ -1,4 +1,4 @@
-name: 753 exact recurring cloud-message failure (no deploy)
+name: 753 recurring cloud-message concurrent neighborhood (no deploy)
 on:
   push:
     branches: [diagnostic/752-three-exact-failures-0101]
@@ -18,9 +18,9 @@ jobs:
         run: |
           git clone --quiet --no-checkout https://github.com/$SOURCE_REPOSITORY.git source
           cd source
-          git fetch --depth=1 origin 9c9234254141c34e5a3ed0e68e6d14ef9c6bec69
-          git checkout --detach 9c9234254141c34e5a3ed0e68e6d14ef9c6bec69
-          test "$(git rev-parse HEAD)" = "9c9234254141c34e5a3ed0e68e6d14ef9c6bec69"
+          git fetch --depth=1 origin c9663186b675bb2882061836dc356b237e8af62f
+          git checkout --detach c9663186b675bb2882061836dc356b237e8af62f
+          test "$(git rev-parse HEAD)" = "c9663186b675bb2882061836dc356b237e8af62f"
       - uses: actions/cache/restore@v4
         with:
           path: ~/.cache/ms-playwright
@@ -36,6 +36,6 @@ jobs:
           stage webkit node scripts/qa-install-webkit.mjs
           stage build npm run build
           failed=0
-          check(){ local label="$1"; shift; if "$@" >"$log" 2>&1; then echo "EXACT_PASS:$label"; tail -9 "$log"; else echo "EXACT_FAIL:$label"; tail -75 "$log"; failed=1; fi; }
-          check cloud node --test tests/cloud-message-workerd.runtime.test.mjs
+          check(){ local label="$1"; shift; if "$@" >"$log" 2>&1; then echo "EXACT_PASS:$label"; tail -9 "$log"; else echo "EXACT_FAIL:$label"; grep -A 42 -B 2 "not ok" "$log" | tail -180 || true; tail -9 "$log"; failed=1; fi; }
+          check cloud-neighborhood node --test --test-concurrency=3 tests/chat-time-setting.browser.test.mjs tests/chat-time-settings.test.mjs tests/chat-unsent-draft-context.test.mjs tests/clock-palette-longpress.test.mjs tests/cloud-message-workerd.runtime.test.mjs tests/cloud-push-mobile-qa-integration.test.mjs tests/cloud-role-founder-pilot-browser.runtime.test.mjs tests/cloud-role-founder-pilot.test.mjs tests/cloud-role-output.test.mjs tests/cloud-role-presence-lifecycle.test.mjs tests/context-consumer-contract.test.mjs tests/cooking-interaction-guard.test.mjs tests/cooking-storage-trust.test.mjs tests/couple-ai-invitation.test.mjs tests/couple-role-binding.test.mjs tests/creator-market-media-workerd.runtime.test.mjs tests/creator-market-media.test.mjs tests/creator-market-workerd.runtime.test.mjs
           exit "$failed"
