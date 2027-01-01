@@ -1,4 +1,4 @@
-name: 752 exact three failed files (no deploy)
+name: 753 exact recurring cloud-message failure (no deploy)
 on:
   push:
     branches: [diagnostic/752-three-exact-failures-0101]
@@ -18,9 +18,9 @@ jobs:
         run: |
           git clone --quiet --no-checkout https://github.com/$SOURCE_REPOSITORY.git source
           cd source
-          git fetch --depth=1 origin 1b4674d260453921b7c1e177098d7209af47c8c0
-          git checkout --detach 1b4674d260453921b7c1e177098d7209af47c8c0
-          test "$(git rev-parse HEAD)" = "1b4674d260453921b7c1e177098d7209af47c8c0"
+          git fetch --depth=1 origin 9c9234254141c34e5a3ed0e68e6d14ef9c6bec69
+          git checkout --detach 9c9234254141c34e5a3ed0e68e6d14ef9c6bec69
+          test "$(git rev-parse HEAD)" = "9c9234254141c34e5a3ed0e68e6d14ef9c6bec69"
       - uses: actions/cache/restore@v4
         with:
           path: ~/.cache/ms-playwright
@@ -38,6 +38,4 @@ jobs:
           failed=0
           check(){ local label="$1"; shift; if "$@" >"$log" 2>&1; then echo "EXACT_PASS:$label"; tail -9 "$log"; else echo "EXACT_FAIL:$label"; tail -75 "$log"; failed=1; fi; }
           check cloud node --test tests/cloud-message-workerd.runtime.test.mjs
-          check music node --test tests/music-home-artwork.browser.test.mjs
-          check image node --test tests/r21-provider-image-generation.browser.test.mjs
           exit "$failed"
