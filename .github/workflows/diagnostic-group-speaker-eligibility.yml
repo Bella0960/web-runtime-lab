@@ -1,0 +1,43 @@
+name: 752 real group speaker eligibility (no deploy)
+on:
+  push:
+    branches: [diagnostic/group-speaker-eligibility-0101]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Exact source
+        env:
+          SOURCE_REPOSITORY: ${{ secrets.CANDIDATE_REPOSITORY }}
+        run: |
+          git clone --quiet --no-checkout https://github.com/$SOURCE_REPOSITORY.git source
+          cd source
+          git fetch --depth=1 origin 1b4674d260453921b7c1e177098d7209af47c8c0
+          git checkout --detach 1b4674d260453921b7c1e177098d7209af47c8c0
+          test "$(git rev-parse HEAD)" = "1b4674d260453921b7c1e177098d7209af47c8c0"
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: qa-browser-bin-v1-ubuntu24-x64-playwright-1.64.1
+      - name: Build once, targeted migrated tests
+        working-directory: source
+        run: |
+          set -euo pipefail
+          log=$(mktemp); trap 'rm -f "$log"' EXIT
+          stage(){ local label="$1"; shift; if ! "$@" >"$log" 2>&1; then echo "MASK_PREP_FAIL:$label"; exit 1; fi; }
+          stage deps npm ci --no-audit --no-fund
+          stage chromium npx playwright install --with-deps chromium
+          stage webkit node scripts/qa-install-webkit.mjs
+          stage build npm run build
+          failed=0
+          check(){ local label="$1"; shift; if "$@" >"$log" 2>&1; then echo "MASK_CHECK_PASS:$label"; tail -4 "$log"; else echo "MASK_CHECK_FAIL:$label"; tail -32 "$log"; failed=1; fi; }
+          check group_eligibility node --test tests/group-speaker-availability.browser.test.mjs
+          check group_private_chromium env ENGINE=chromium node --test tests/group-private-followup-tail.browser.test.mjs
+          check group_private_webkit env ENGINE=webkit node --test tests/group-private-followup-tail.browser.test.mjs
+          exit "$failed"
