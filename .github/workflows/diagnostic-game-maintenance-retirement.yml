@@ -1,0 +1,30 @@
+name: 754 historical game route retirement (no deploy)
+on:
+  push:
+    branches: [diagnostic/game-maintenance-retirement-0101]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Exact source
+        env:
+          SOURCE_REPOSITORY: ${{ secrets.CANDIDATE_REPOSITORY }}
+        run: |
+          git clone --quiet --no-checkout https://github.com/$SOURCE_REPOSITORY.git source
+          cd source
+          git fetch --depth=1 origin d700827bc3f6d450f35fcce005f3b103a8cc0348
+          git checkout --detach d700827bc3f6d450f35fcce005f3b103a8cc0348
+          test "$(git rev-parse HEAD)" = "d700827bc3f6d450f35fcce005f3b103a8cc0348"
+      - name: Build and verify actual release pages
+        working-directory: source
+        run: |
+          set -euo pipefail
+          npm ci --no-audit --no-fund > /tmp/qa-install.log 2>&1
+          npm run build >/tmp/qa-build.log 2>&1
+          node --test tests/pwa-navigation-cache.test.mjs
