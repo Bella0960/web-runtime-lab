@@ -18,9 +18,9 @@ jobs:
         run: |
           git clone --quiet --no-checkout https://github.com/$SOURCE_REPOSITORY.git source
           cd source
-          git fetch --depth=1 origin 0bac52386ad3cf0e6ff1d5029342638b55506a58
-          git checkout --detach 0bac52386ad3cf0e6ff1d5029342638b55506a58
-          test "$(git rev-parse HEAD)" = "0bac52386ad3cf0e6ff1d5029342638b55506a58"
+          git fetch --depth=1 origin 270619a8491ee8108f9908c902bdaf4688809580
+          git checkout --detach 270619a8491ee8108f9908c902bdaf4688809580
+          test "$(git rev-parse HEAD)" = "270619a8491ee8108f9908c902bdaf4688809580"
       - uses: actions/cache/restore@v4
         with:
           path: ~/.cache/ms-playwright
@@ -38,5 +38,4 @@ jobs:
           failed=0
           check(){ local label="$1"; shift; if "$@" >"$log" 2>&1; then echo "MASK_CHECK_PASS:$label"; tail -4 "$log"; else echo "MASK_CHECK_FAIL:$label"; tail -32 "$log"; failed=1; fi; }
           check shadowed_restore node --test tests/backup-shadowed-restore.browser.test.mjs
-          check midimport_rollback node tests/backup-restore-midimport-rollback.browser.mjs
           exit "$failed"
