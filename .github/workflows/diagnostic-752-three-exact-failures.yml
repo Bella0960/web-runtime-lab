@@ -18,9 +18,9 @@ jobs:
         run: |
           git clone --quiet --no-checkout https://github.com/$SOURCE_REPOSITORY.git candidate
           cd candidate
-          git fetch --depth=1 origin 622375cb59b4a9f34eb8f9d7e6b3ef67ee750cf2
-          git checkout --detach 622375cb59b4a9f34eb8f9d7e6b3ef67ee750cf2
-          test "$(git rev-parse HEAD)" = "622375cb59b4a9f34eb8f9d7e6b3ef67ee750cf2"
+          git fetch --depth=1 origin af793e5dbaa556714b5db44a8f9cde6dffd286ba
+          git checkout --detach af793e5dbaa556714b5db44a8f9cde6dffd286ba
+          test "$(git rev-parse HEAD)" = "af793e5dbaa556714b5db44a8f9cde6dffd286ba"
       - uses: actions/cache/restore@v4
         with:
           path: ~/.cache/ms-playwright
@@ -65,7 +65,7 @@ jobs:
             for(const m of log.matchAll(/^not ok \d+ - ((?:Chromium|WebKit) (?:local|delegated) Workerd)[^\n]*\n([\s\S]*?)(?=^  \.\.\.|^# Subtest:|^ok \d+|^not ok \d+|\z)/gm)){
               const block=m[2].slice(0,50000);
               const lines=[...new Set([...block.matchAll(/cloud-message-workerd\.runtime\.mjs:(\d+):(\d+)/g)].map(x=>x[1]+':'+x[2]))];
-              const kinds=[...new Set([...block.matchAll(/(?:TimeoutError|AssertionError|ERR_ASSERTION|ETIMEDOUT|ECONNREFUSED|TargetClosedError|WebKit|page\.waitForFunction|locator\.waitFor|locator\.click|page\.goto|browserType\.launch|MiniflareCoreError|ERR_RUNTIME_FAILURE)/g)].map(x=>x[0]))];
+              const kinds=[...new Set([...block.matchAll(/(?:WORKERD_FIXTURE_TRANSPORT_(?:UNKNOWN|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|UND_ERR_SOCKET|UND_ERR_CONNECT_TIMEOUT|UND_ERR_HEADERS_TIMEOUT)|TimeoutError|AssertionError|ERR_ASSERTION|ETIMEDOUT|ECONNREFUSED|TargetClosedError|WebKit|page\.waitForFunction|locator\.waitFor|locator\.click|page\.goto|browserType\.launch|MiniflareCoreError|ERR_RUNTIME_FAILURE)/g)].map(x=>x[0]))];
               console.log('CLOUD_FAILURE_LOCATION:'+JSON.stringify({case:m[1],lines,kinds}));
             }
             process.exitCode=result.status===0?0:1;
