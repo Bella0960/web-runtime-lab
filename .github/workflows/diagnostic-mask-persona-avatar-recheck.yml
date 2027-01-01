@@ -1,0 +1,44 @@
+name: Retest exact remaining persona and avatar failures (no deploy)
+on:
+  push:
+    branches: [diagnostic/mask-persona-avatar-recheck-0101]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.5'
+      - name: Exact source
+        env:
+          SOURCE_REPOSITORY: ${{ secrets.CANDIDATE_REPOSITORY }}
+        run: |
+          git clone --quiet --no-checkout https://github.com/$SOURCE_REPOSITORY.git source
+          cd source
+          git fetch --depth=1 origin 51c9e43f88ebdb28d83bac163481c9ac07324255
+          git checkout --detach 51c9e43f88ebdb28d83bac163481c9ac07324255
+          test "$(git rev-parse HEAD)" = "51c9e43f88ebdb28d83bac163481c9ac07324255"
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: qa-browser-bin-v1-ubuntu24-x64-playwright-1.64.1
+      - name: Build once, targeted migrated tests
+        working-directory: source
+        run: |
+          set -euo pipefail
+          log=$(mktemp); trap 'rm -f "$log"' EXIT
+          stage(){ local label="$1"; shift; if ! "$@" >"$log" 2>&1; then echo "MASK_PREP_FAIL:$label"; exit 1; fi; }
+          stage deps npm ci --no-audit --no-fund
+          stage chromium npx playwright install --with-deps chromium
+          stage webkit node scripts/qa-install-webkit.mjs
+          stage build npm run build
+          failed=0
+          check(){ local label="$1"; shift; if "$@" >"$log" 2>&1; then echo "MASK_CHECK_PASS:$label"; tail -4 "$log"; else echo "MASK_CHECK_FAIL:$label"; tail -32 "$log"; failed=1; fi; }
+          check r8_mocks node tests/r8-chat-settings-persona.browser.test.mjs
+          check own_avatar_chromium env ENGINE=chromium node tests/own-avatar-mask-color-live-path.browser.mjs
+          check own_avatar_webkit env ENGINE=webkit node tests/own-avatar-mask-color-live-path.browser.mjs
+          check gray node tests/default-avatar-gray.browser.mjs
+          exit "$failed"
