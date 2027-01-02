@@ -83,6 +83,10 @@ export function checkPlan(plan) {
   assert.ok(p.inventory.length>=552&&unique(p.inventory)&&p.inventory.every(pathOk));
   sameFiles(Object.keys(p.minimumCounts),p.inventory.map(fileId));
   assert.ok(Object.values(p.minimumCounts).every(num));
+ // Per-file historical floors, not only the aggregate: a forged or stale
+ // plan must not lower one baseline file's floor and pad another.
+ for(const part of trustedHistory.parts)for(const row of part.files)
+  assert.ok(p.minimumCounts[row.id]>=row.tests,'historical floor lowered for '+row.id);
   assert.ok(Object.values(p.minimumCounts).reduce((a,b)=>a+b,0)>=3952);
   eq(p.parts.length,2);eq(p.parts.map(x=>x.id),[0,1]);
   sameFiles(p.parts.flatMap(x=>x.files),p.inventory);

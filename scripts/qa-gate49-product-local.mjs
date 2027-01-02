@@ -82,6 +82,7 @@ export async function runProofShard(cwd,plan,part,env){
  const work=mkdtempSync(join(env.RUNNER_TEMP,'formal-shard-'));let n=0,phase='initial';const started=performance.now();
  try{
   const invoke=files=>{
+   const invokeStarted=performance.now();
    const ledgerPath=join(work,'ledger-'+(++n)+'.json'),log=join(work,'private-'+n+'.log'),fd=openSync(log,'wx',0o600);
    let result;try{result=spawnSync(process.execPath,['--test','--test-concurrency='+(files.length===1?1:3),'--test-reporter=./scripts/qa-timings.mjs',...files],{cwd,env:{...safeTestEnv(env),QA_FILE_VERDICTS:ledgerPath},stdio:['ignore',fd,fd],shell:false,timeout:30*60_000});}finally{closeSync(fd);}
    const status=result.error||result.signal?null:result.status;
@@ -91,6 +92,7 @@ export async function runProofShard(cwd,plan,part,env){
    try{process.env.QA_LEDGER_DIAGNOSTICS='1';ledger=validator.validateLedger(raw,status,files.length===1?files[0]:undefined);}
    finally{if(previous===undefined)delete process.env.QA_LEDGER_DIAGNOSTICS;else process.env.QA_LEDGER_DIAGNOSTICS=previous;}
    const diag=shardDiagnostics(plan,part,files,raw,status);
+   console.error('FORMAL_SHARD_INVOKE:'+JSON.stringify({part,files:files.length,retry:files.length===1,exit:diag.exit,elapsedMs:Math.round(performance.now()-invokeStarted)}));
    if(!ledger||status!==0||diag.issues.length)console.error('FORMAL_SHARD_DIAGNOSTIC:'+JSON.stringify(diag));
    assert.ok(ledger,'missing or invalid complete-file ledger');assert.deepEqual([...ledger.all.keys()].sort(),[...files].sort());return {status,ledger};
   };
@@ -111,10 +113,24 @@ export async function runLocalGate49({cwd=process.cwd(),plan,env=process.env}){
  const local=await runProofShard(cwd,plan,0,env);
  verifyLocalInputs(cwd,plan,env);
  const tmp=localPath+'.new';writeFileSync(tmp,JSON.stringify(local),{flag:'wx',mode:0o600});renameSync(tmp,localPath);
- const consume=createPermitConsumer(),deadline=performance.now()+4*60_000;
+ const consume=createPermitConsumer(),waitStarted=performance.now(),deadline=waitStarted+4*60_000;
+ let lastBeat=0;
  for(;;){
-  assert.ok(performance.now()<deadline,'trusted gate49 permit did not arrive before deadline');
-  const permit=readJson(permitPath);
+  const waitedMs=Math.round(performance.now()-waitStarted);
+  if(performance.now()>=deadline){
+   // Name the segment: local shard already passed; the external shard or
+   // its preparation did not deliver a signed permit in time. This is a
+   // located failure, not a product-test failure, and never a pass.
+   console.error('FORMAL_GATE49_PERMIT_TIMEOUT:'+JSON.stringify({segment:'external-shard-permit',waitedMs,budgetMs:240_000,localElapsedMs:local.elapsedMs}));
+   throw new Error('external gate49 shard permit did not arrive within 240s after local shard passed (waited '+waitedMs+'ms); check external preparation segment timings');
+  }
+  if(waitedMs-lastBeat>=30_000){lastBeat=waitedMs;console.error('FORMAL_GATE49_PERMIT_WAIT:'+JSON.stringify({segment:'external-shard-permit',waitedMs,budgetMs:240_000}));}
+  let permit=null;
+  try{permit=readJson(permitPath);}catch(e){
+   // A permit being written concurrently can be momentarily unparsable;
+   // that is "not arrived yet", distinct from an invalid signed permit.
+   if(!(e instanceof SyntaxError))throw e;
+  }
   if(permit){
    const joined=consume({plan,local,permit,publicKey:env.QA_GATE49_PUBLIC_KEY});
    assertFinalInventory(cwd,plan);assert.deepEqual(normalizedBuild(cwd,plan.bindings.candidate),local.build);
