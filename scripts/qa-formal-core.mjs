@@ -14,7 +14,7 @@ import {runProofShard} from './qa-gate49-product-local.mjs';
 import {trackedFiles,actualFiles,regular,assertFinalInventory,normalizedBuild} from './qa-gate49-fs.mjs';
 export {assertFinalInventory,normalizedBuild} from './qa-gate49-fs.mjs';
 import {assertApprovedQaTarget} from './qa-target-guard.mjs';
-import {summarizeSealedFailure,summarizeSealedNodeFailures,createSealedGateProgress,receiptStage} from './sealed-failure-summary.mjs';
+import {summarizeSealedFailure,summarizeSealedNodeFailures,summarizeSealedBrowserFailure,createSealedGateProgress,receiptStage} from './sealed-failure-summary.mjs';
 import {readReusedExternalProof} from './qa-gate49-artifact.mjs';
 
 const root=dirname(dirname(new URL(import.meta.url).pathname));
@@ -194,9 +194,18 @@ async function callAdapter(cwd,op,input,result,env,signal){
      const internalLine=sealed.match(/qa-gate49-product-local\.mjs:([0-9]{1,5}):[0-9]{1,5}/);
      console.error('FORMAL_LOCAL_DIAGNOSTIC:'+JSON.stringify({stage:receiptStage(observed,summarizeSealedFailure(source,sealed)),locations,localProofLine:internalLine?Number(internalLine[1]):null,localShard:summarizeLocalShardDiagnostics(sealed,trackedFiles(cwd))}));
      const byId=new Map(trackedFiles(cwd).map(f=>[fileId(f),f]));
-     for(const loc of locations.slice(0,10))annotate('local validation failed file='+(byId.get(loc.id)||loc.id)+':'+loc.line+' code='+loc.code);
-    }else console.error('FORMAL_LOCAL_DIAGNOSTIC:oversize');
-   }catch{console.error('FORMAL_LOCAL_DIAGNOSTIC:unclassified');}
+     const stage=receiptStage(observed,summarizeSealedFailure(source,sealed));
+     const lastGate=observed.at(-1);
+     annotate('core validation failed stage='+stage+(lastGate?' gate='+lastGate.number+'/'+lastGate.total+':'+lastGate.status:' gate=none-observed')+' locations='+locations.length);
+     for(const loc of locations.slice(0,10))annotate('core validation failed file='+(byId.get(loc.id)||loc.id)+':'+loc.line+' code='+loc.code);
+     for(const shard of summarizeLocalShardDiagnostics(sealed,trackedFiles(cwd))){
+      annotate('core local shard exit='+shard.exit+' selected='+shard.selected+' completed='+shard.completed+' ledger='+shard.ledger+' issues='+shard.issues.length);
+      for(const issue of shard.issues.slice(0,10))annotate('core local shard failed file='+(byId.get(issue.id)||issue.id)+' reason='+issue.reason);
+     }
+     const browser=summarizeSealedBrowserFailure(sealed);
+     if(browser)annotate('core browser failure phase='+browser.phase+' code='+browser.code);
+    }else{console.error('FORMAL_LOCAL_DIAGNOSTIC:oversize');annotate('core validation failed diagnostic=oversize');}
+   }catch{console.error('FORMAL_LOCAL_DIAGNOSTIC:unclassified');annotate('core validation failed diagnostic=unclassified');}
   }
   assert.equal(status,0,'staged adapter failed; private logs withheld');
   assert.ok(!signal?.aborted);
