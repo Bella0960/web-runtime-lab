@@ -244,6 +244,35 @@ function rerunFailedFile(cwd,file){
   return {status:r.error||r.signal?null:r.status,line:m?Number(m[1]):null};
  }catch{return {status:null,line:null};}
 }
+// Diagnostic watchdog for the external shard. runProofShard blocks the event
+// loop in spawnSync for the whole partition, so a SIGTERM to this process
+// leaves no annotation and no phase evidence (run 53299808320, exit 143).
+// A sidecar process heartbeats elapsed time as a notice annotation and, if
+// the parent dies without writing the done marker, annotates how far the
+// shard got (ledger/log presence only; sealed names never leave the runner).
+// It never grants or blocks a pass.
+function startExternalWatchdog(){
+ const startedAt=Date.now(),parentPid=process.pid;
+ const doneMarker=join(process.env.RUNNER_TEMP,'gate49-external-done-'+parentPid);
+ const code=[
+  "import {existsSync,readdirSync,statSync} from 'node:fs';",
+  "import {join} from 'node:path';",
+  "const [parentPid,doneMarker,startedAt,tmp]=[Number(process.argv[1]),process.argv[2],Number(process.argv[3]),process.argv[4]];",
+  "let lastBeat=0;",
+  "const alive=()=>{try{process.kill(parentPid,0);return true;}catch{return false;}};",
+  "const stats=()=>{let dirs=0,ledger=0,logBytes=0;try{for(const d of readdirSync(tmp)){if(!d.startsWith('formal-shard-'))continue;dirs++;for(const f of readdirSync(join(tmp,d))){const s=statSync(join(tmp,d,f));if(f.startsWith('ledger-'))ledger++;if(f.startsWith('private-'))logBytes+=s.size;}}}catch{}return 'shardDirs='+dirs+' ledgerFiles='+ledger+' privateLogBytes='+logBytes;};",
+  "const tick=()=>{const elapsedMs=Date.now()-startedAt;",
+  " if(existsSync(doneMarker))process.exit(0);",
+  " if(!alive()){console.error('::error title=Gate49 diagnostic::external shard parent terminated elapsedMs='+elapsedMs+' '+stats());process.exit(0);}",
+  " if(elapsedMs-lastBeat>=120000){lastBeat=elapsedMs;console.error('::notice title=Gate49 external heartbeat::elapsedMs='+elapsedMs+' '+stats());}};",
+  "setInterval(tick,5000);tick();"
+ ].join('\n');
+ const child=spawn(process.execPath,['--input-type=module','-e',code,String(parentPid),doneMarker,String(startedAt),process.env.RUNNER_TEMP],{stdio:'inherit'});
+ child.unref();
+ return ()=>{try{writeFileSync(doneMarker,'done');}catch{} try{child.kill();}catch{}};
+}
+
+
 async function externalShard(cwd,pilot,out){
  assert.ok(!process.env.CLOUDFLARE_API_TOKEN&&!process.env.GH_TOKEN&&!process.env.GITHUB_TOKEN);
  const plan=planFor(cwd,pilot);
@@ -251,6 +280,7 @@ async function externalShard(cwd,pilot,out){
  console.error=(...args)=>{const line=args.map(String).join(' ');
   if(line.startsWith('FORMAL_SHARD_'))captured.push(line);originalError(...args);};
  let receipt;
+ const stopWatchdog=startExternalWatchdog();
  try{receipt=await runProofShard(cwd,plan,1,process.env);}
  catch(e){
   console.error=originalError;
@@ -273,7 +303,7 @@ async function externalShard(cwd,pilot,out){
     annotate('external shard failed phase='+phase+' diagnostic=missing');
   }catch{annotate('external shard failed diagnostic=unclassified');}
   throw e;
- }finally{console.error=originalError;}
+ }finally{console.error=originalError;stopWatchdog();}
  stateOf(cwd,pilot);assert.deepEqual(plan,planFor(cwd,pilot));
  writeFileSync(out,canonical(receipt),{flag:'wx',mode:0o600});
  console.log('Formal external shard passed; sanitized proof only.');
