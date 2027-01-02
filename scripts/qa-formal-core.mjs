@@ -16,6 +16,7 @@ export {assertFinalInventory,normalizedBuild} from './qa-gate49-fs.mjs';
 import {assertApprovedQaTarget} from './qa-target-guard.mjs';
 import {summarizeSealedFailure,summarizeSealedNodeFailures,summarizeSealedBrowserFailure,createSealedGateProgress,receiptStage} from './sealed-failure-summary.mjs';
 import {readReusedExternalProof} from './qa-gate49-artifact.mjs';
+import {earlierGateFiles,verifyShadowLedger} from './qa-gate49-dedup.mjs';
 
 const root=dirname(dirname(new URL(import.meta.url).pathname));
 const sha=x=>typeof x==='string'&&/^[0-9a-f]{40}$/.test(x);
@@ -77,7 +78,7 @@ export function validationGuard({maxMs,now=()=>performance.now(),signals=process
 }
 // These modules execute in both the product and trusted controller. Reject
 // version drift before running the candidate, never fall back to older copies.
-const sharedProofModules=['scripts/qa-gate49-baseline.json','scripts/qa-gate49-fs.mjs','scripts/qa-gate49-permit.mjs','scripts/qa-gate49-product-local.mjs','scripts/qa-gate49-proof.mjs'];
+const sharedProofModules=['scripts/qa-gate49-baseline.json','scripts/qa-gate49-dedup.mjs','scripts/qa-gate49-fs.mjs','scripts/qa-gate49-permit.mjs','scripts/qa-gate49-product-local.mjs','scripts/qa-gate49-proof.mjs'];
 export function assertSharedProofParity(cwd,control=root){
  for(const file of sharedProofModules)assert.equal(hash(regular(cwd,file)),hash(regular(control,file)),'shared proof version mismatch: '+file);
 }
@@ -348,6 +349,22 @@ async function main(){
    try{[verdict,joined]=await Promise.all([child,wait]);}catch(e){controller.abort();await Promise.allSettled([child,wait]);throw e;}
    guard.check();stateOf(cwd,pilot);
    assert.equal(verdict.candidate,pilot.candidate);assert.equal(verdict.planDigest,plan.digest);
+   // Dedup941 shadow step: gate 49 ran the full inventory; reconcile the
+   // earlier-gate ledger captured during gates 1-48 against both shard
+   // receipts. Inconsistency stops the release before publish; a match
+   // enables nothing by itself (step 2 is a separate pin).
+   const pkgScripts=JSON.parse(regular(cwd,'package.json').toString('utf8')).scripts;
+   const runner=regular(cwd,'scripts/qa-direct-release.mjs').toString('utf8');
+   const list=runner.slice(runner.indexOf('const TESTS = ['),runner.indexOf('// Child processes'));
+   const entries=[...list.matchAll(/\[('npm'|'node'), \[([^\]]*)\]\]/g)].map(m=>[m[1].slice(1,-1),[...m[2].matchAll(/'([^']*)'/g)].map(x=>x[1])]);
+   const byId=new Map(plan.inventory.map(f=>[fileId(f),f]));
+   const gate49Rows=bridge.joinedRows().map(r=>({file:byId.get(r.id),tests:r.tests}));
+   const shadow=verifyShadowLedger({inventory:plan.inventory,minimumCounts:plan.minimumCounts,
+    ledger:verdict.shadowLedger,gate49Rows,candidate:pilot.candidate,
+    runId:plan.bindings.runId,attempt:plan.bindings.attempt,
+    earlierFiles:earlierGateFiles(pkgScripts,entries)});
+   console.error('::notice title=Gate49 dedup shadow::earlierFiles='+shadow.earlierFiles+
+    ' earlierTests='+shadow.earlierTests+' mergedTotal='+shadow.totalTests+' fullTotal='+shadow.fullTotal);
    // Candidate writes exact QA build receipt before reporting validation complete.
    const receipt=JSON.parse(regular(cwd,'dist/qa-build-receipt.json').toString('utf8'));
    assert.deepEqual(receipt,{sourceCommit:pilot.candidate});

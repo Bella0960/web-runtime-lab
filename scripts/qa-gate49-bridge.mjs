@@ -53,7 +53,7 @@ export function createGate49Bridge(plan,{root=tmpdir()}={}){
   // Only the trusted parent holds privateKey. Candidate receives file paths
   // and the ephemeral public key; no Actions token or signed download URL.
   const childEnv=Object.freeze({QA_GATE49_PROTOCOL:'formal-core-v1',QA_GATE49_PLAN_PATH:planPath,QA_GATE49_LOCAL_PATH:localPath,QA_GATE49_PERMIT_PATH:permitPath,QA_GATE49_PUBLIC_KEY:publicPem});
-  let settled=false,closed=false;
+  let settled=false,closed=false,joinedRows=null;
   function emit(body){
     assert.ok(!settled&&!closed,'gate49 decision already finalized');
     const full={protocol:'formal-core-permit-v1',planDigest:plan.digest,bindings:plan.bindings,...body};
@@ -67,6 +67,7 @@ export function createGate49Bridge(plan,{root=tmpdir()}={}){
   function finish(local,external,origin,{wallNow=Date.now,leaseMs=()=>30000,signal}={}){
     validOrigin(origin);
     const joined=reconcile(plan,local,external);
+    joinedRows=[...local.rows,...external.rows].map(r=>({id:r.id,tests:r.final.tests}));
     if(signal?.aborted)return fail('aborted');
     const remainingLease=typeof leaseMs==='function'?leaseMs():leaseMs;
     if(remainingLease<1)return fail('deadline');
@@ -103,5 +104,5 @@ export function createGate49Bridge(plan,{root=tmpdir()}={}){
     }
   }
   function close(){if(closed)return;closed=true;rmSync(dir,{recursive:true,force:true});}
-  return {childEnv,finish,fail,run,close};
+  return {childEnv,finish,fail,run,close,joinedRows:()=>joinedRows};
 }
