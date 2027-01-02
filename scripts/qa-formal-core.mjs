@@ -193,6 +193,8 @@ async function callAdapter(cwd,op,input,result,env,signal){
      const locations=summarizeSealedNodeFailures(sealed,paths.map(p=>p.slice(6))).map(x=>({id:fileId('tests/'+x.file),line:x.line,code:x.code}));
      const internalLine=sealed.match(/qa-gate49-product-local\.mjs:([0-9]{1,5}):[0-9]{1,5}/);
      console.error('FORMAL_LOCAL_DIAGNOSTIC:'+JSON.stringify({stage:receiptStage(observed,summarizeSealedFailure(source,sealed)),locations,localProofLine:internalLine?Number(internalLine[1]):null,localShard:summarizeLocalShardDiagnostics(sealed,trackedFiles(cwd))}));
+     const byId=new Map(trackedFiles(cwd).map(f=>[fileId(f),f]));
+     for(const loc of locations.slice(0,10))annotate('local validation failed file='+(byId.get(loc.id)||loc.id)+':'+loc.line+' code='+loc.code);
     }else console.error('FORMAL_LOCAL_DIAGNOSTIC:oversize');
    }catch{console.error('FORMAL_LOCAL_DIAGNOSTIC:unclassified');}
   }
@@ -205,10 +207,64 @@ async function callAdapter(cwd,op,input,result,env,signal){
   closeSync(fd);rmSync(log,{force:true});
  }
 }
+// Diagnostic annotations only: surface the already-computed sealed shard
+// diagnostic (file + reason + phase) as a public annotation so a failure can
+// be located without log access. Never changes the verdict: the original
+// error is always rethrown, and no raw sealed output is printed.
+export function diagnosticIssueFiles(diag,files){
+ const byId=new Map(files.map(f=>[fileId(f),f])),out=[];
+ for(const issue of Array.isArray(diag?.issues)?diag.issues:[]){
+  const file=byId.get(issue?.id);
+  if(file&&typeof issue.reason==='string'&&/^[a-z-]+$/.test(issue.reason))out.push({file,reason:issue.reason});
+ }
+ return out.slice(0,10);
+}
+function annotate(message){
+ console.error('::error title=Gate49 diagnostic::'+String(message).replace(/[\r\n%]/g,' ').slice(0,900));
+}
+function rerunFailedFile(cwd,file){
+ // Single-file diagnostic rerun after the shard already failed. Captures only
+ // the failing location line; raw output stays sealed.
+ try{
+  const ledger=join(process.env.RUNNER_TEMP||cwd,'gate49-diag-ledger.json');
+  const r=spawnSync(process.execPath,['--test','--test-concurrency=1','--test-reporter=./scripts/qa-timings.mjs',file],
+   {cwd,env:{...safeValidationEnv(process.env),QA_FILE_VERDICTS:ledger},encoding:'utf8',timeout:180000,maxBuffer:16*1024*1024});
+  const text=(r.stdout||'')+'\n'+(r.stderr||'');
+  const escaped=file.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+  const m=text.match(new RegExp(escaped+':([0-9]{1,6})'));
+  return {status:r.error||r.signal?null:r.status,line:m?Number(m[1]):null};
+ }catch{return {status:null,line:null};}
+}
 async function externalShard(cwd,pilot,out){
  assert.ok(!process.env.CLOUDFLARE_API_TOKEN&&!process.env.GH_TOKEN&&!process.env.GITHUB_TOKEN);
  const plan=planFor(cwd,pilot);
- const receipt=await runProofShard(cwd,plan,1,process.env);
+ const captured=[],originalError=console.error;
+ console.error=(...args)=>{const line=args.map(String).join(' ');
+  if(line.startsWith('FORMAL_SHARD_'))captured.push(line);originalError(...args);};
+ let receipt;
+ try{receipt=await runProofShard(cwd,plan,1,process.env);}
+ catch(e){
+  console.error=originalError;
+  try{
+   const phase=(captured.find(l=>l.startsWith('FORMAL_SHARD_FAILED_PHASE:'))||'').split(':').pop()||'unknown';
+   let named=0;
+   for(const line of captured.filter(l=>l.startsWith('FORMAL_SHARD_DIAGNOSTIC:'))){
+    let diag;try{diag=JSON.parse(line.slice('FORMAL_SHARD_DIAGNOSTIC:'.length));}catch{continue;}
+    for(const {file,reason} of diagnosticIssueFiles(diag,plan.parts[1].files)){
+     const rerun=named<3?rerunFailedFile(cwd,file):{status:null,line:null};
+     annotate('external shard failed file='+file+(rerun.line?':'+rerun.line:'')+' reason='+reason+' phase='+phase+
+      ' selected='+diag.selected+' completed='+diag.completed+' ledger='+diag.ledger+
+      ' diagnostic-rerun='+(rerun.status===0?'passed':rerun.status===null?'incomplete':'failed'));
+     named++;
+    }
+    if(!named)annotate('external shard failed phase='+phase+' exit='+diag.exit+' selected='+diag.selected+
+     ' completed='+diag.completed+' ledger='+diag.ledger+' issues=none-named');
+   }
+   if(!captured.some(l=>l.startsWith('FORMAL_SHARD_DIAGNOSTIC:')))
+    annotate('external shard failed phase='+phase+' diagnostic=missing');
+  }catch{annotate('external shard failed diagnostic=unclassified');}
+  throw e;
+ }finally{console.error=originalError;}
  stateOf(cwd,pilot);assert.deepEqual(plan,planFor(cwd,pilot));
  writeFileSync(out,canonical(receipt),{flag:'wx',mode:0o600});
  console.log('Formal external shard passed; sanitized proof only.');
